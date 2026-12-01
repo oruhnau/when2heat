@@ -47,13 +47,15 @@ def shaping(demand, cop):
     }
 
 
-def to_sql(shaped_dfs, output_path, home_path):
+def to_sql(shaped_dfs, output_path):
 
-    os.chdir(output_path)
     table = 'when2heat'
-    shaped_dfs['singleindex'].to_sql(table, sqlite3.connect('when2heat.sqlite'),
-                                     if_exists='replace', index_label='utc_timestamp')
-    os.chdir(home_path)
+    connection = sqlite3.connect(os.path.join(output_path, 'when2heat.sqlite'))
+    try:
+        shaped_dfs['singleindex'].to_sql(table, connection,
+                                         if_exists='replace', index_label='utc_timestamp')
+    finally:
+        connection.close()
 
 
 def to_csv(shaped_dfs, output_path):

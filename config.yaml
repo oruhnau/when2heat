@@ -1,0 +1,31 @@
+# When2Heat run configuration
+# Relative paths are resolved against the directory of this file.
+# Run with:  python -m when2heat run --config config.yaml
+
+version: '2022-02-22'
+changes: 'Update and extension'
+
+# 'all' or a list of ISO-2 codes from:
+# AT BE BG CZ CH DE DK EE ES FI FR GB GR HR HU IE IT LT LU LV NL NO PL PT RO SE SI SK
+countries: [DE]
+
+years:
+  start: 2008
+  end: 2008
+
+paths:
+  input: input
+  interim: interim
+  output: output        # results are written to <output>/<version>
+
+model:
+  wind_threshold: 4.4                       # m/s, BGW/BDEW windy locations
+  residential_split: {SFH: 0.7, MFH: 0.3}   # split of residential statistics
+  cop_correction: 0.85                      # correction of aggregated COP
+  countries_without_statistics: [CH, 'NO']  # no JRC-IDEES data: profiles only ('NO' quoted: YAML reads NO as false)
+
+output:
+  copy_input_data: true           # copy input/ to <output>/<version>/original_data (large)
+  checksums_to_repo_root: false   # original notebook copied checksums.txt to the repo root
+  save_safepoints: true           # pickle spatial demand and COP to interim/
+  plot: false                     # inspection plots during preprocessing (notebook)

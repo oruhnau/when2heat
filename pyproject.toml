@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "when2heat"
+version = "0.1.0"
+description = "Hourly heat demand and heat pump COP time series for European countries"
+readme = "README.md"
+license = {file = "LICENSE.md"}
+# Phase 1 still runs in the legacy environment (environment.yml); upgrade follows in Phase 3
+requires-python = ">=3.7"
+dependencies = [
+    "pandas",
+    "geopandas",
+    "netCDF4",
+    "pyyaml",
+    "openpyxl",
+]
+
+[project.optional-dependencies]
+download = ["cdsapi>=0.7"]
+
+[project.scripts]
+when2heat = "when2heat.cli:main"
+
+[tool.setuptools]
+packages = ["when2heat"]

@@ -2,8 +2,8 @@
 import os
 import pandas as pd
 
-from scripts.misc import localize
-from scripts.misc import group_df_by_multiple_column_levels
+from when2heat.misc import localize
+from when2heat.misc import group_df_by_multiple_column_levels
 
 
 def source_temperature(temperature):

@@ -4,8 +4,8 @@ import pandas as pd
 import geopandas as gpd
 from shapely.geometry import Point
 
-import scripts.read as read
-from scripts.misc import upsample_df
+from when2heat import read
+from when2heat.misc import upsample_df
 
 
 def map_population(input_path, countries, interim_path, plot=True):

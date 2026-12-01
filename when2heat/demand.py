@@ -2,7 +2,7 @@
 import numpy as np
 import pandas as pd
 
-from scripts.misc import localize, upsample_df, group_df_by_multiple_column_levels
+from when2heat.misc import localize, upsample_df, group_df_by_multiple_column_levels
 
 
 def reference_temperature(temperature):
@@ -29,7 +29,7 @@ def adjust_temperature(temperature, heating_thresholds):
     return adjusted
 
 
-def daily_heat(temperature, wind, all_parameters):
+def daily_heat(temperature, wind, all_parameters, wind_threshold=4.4):
 
     # BDEW et al. 2015 describes the function for the daily heat demand
     # This is implemented in the following and passed to the general daily function
@@ -48,10 +48,10 @@ def daily_heat(temperature, wind, all_parameters):
 
         return sigmoid + linear
 
-    return daily(temperature, wind, all_parameters, heat_function)
+    return daily(temperature, wind, all_parameters, heat_function, wind_threshold)
 
 
-def daily_water(temperature, wind, all_parameters):
+def daily_water(temperature, wind, all_parameters, wind_threshold=4.4):
 
     # A function for the daily water heating demand is derived from BDEW et al. 2015
     # This is implemented in the following and passed to the general daily function
@@ -65,15 +65,15 @@ def daily_water(temperature, wind, all_parameters):
 
         return parameters['m_w'] * celsius + parameters['b_w'] + parameters['D']
 
-    return daily(temperature, wind, all_parameters, water_function)
+    return daily(temperature, wind, all_parameters, water_function, wind_threshold)
 
 
-def daily(temperature, wind, all_parameters, func):
+def daily(temperature, wind, all_parameters, func, wind_threshold=4.4):
 
-    # All locations are separated by the average wind speed with the threshold 4.4 m/s
+    # All locations are separated by the average wind speed (BGW/BDEW threshold: 4.4 m/s)
     windy_locations = {
-        'normal': wind[wind <= 4.4].index,
-        'windy': wind[wind > 4.4].index
+        'normal': wind[wind <= wind_threshold].index,
+        'windy': wind[wind > wind_threshold].index
     }
 
     buildings = ['SFH', 'MFH', 'COM']
@@ -157,13 +157,17 @@ def hourly(daily_df, classes, parameters):
     return results
 
 
-def finishing(df, mapped_population, building_database):
+def finishing(df, mapped_population, building_database, residential_split=None,
+              countries_without_statistics=('CH', 'NO')):
 
-    # Single- and multi-family houses are aggregated assuming a ratio of 70:30
+    # Residential demand is split into single- and multi-family houses (default ratio 70:30)
     # Transforming to heat demand assuming an average conversion efficiency of 0.9
+    # (note: this efficiency is not applied in the code, see bug log #1)
+    if residential_split is None:
+        residential_split = {'SFH': .7, 'MFH': .3}
     building_database = {
-        'SFH': .7 * building_database['Residential'],
-        'MFH': .3 * building_database['Residential'],
+        'SFH': residential_split['SFH'] * building_database['Residential'],
+        'MFH': residential_split['MFH'] * building_database['Residential'],
         'COM': building_database['Tertiary']
     }
 
@@ -186,7 +190,7 @@ def finishing(df, mapped_population, building_database):
             normalized.append(df_cb.multiply(factor))
 
             # Scaling to building database
-            if country not in ['CH', 'NO']:
+            if country not in countries_without_statistics:
                 database_years = building_data.columns
                 factors = pd.Series([
                     building_data.loc[country, str(year)] * 1000000 / df_cb.loc[df_cb.index.year == year, ].sum().sum()
@@ -198,7 +202,7 @@ def finishing(df, mapped_population, building_database):
                 ))
 
 
-        if country not in ['CH', 'NO']:
+        if country not in countries_without_statistics:
             country_results = pd.concat(
                 [pd.concat(x, axis=1, keys=building_database.keys()) for x in [normalized, absolute]],
                 axis=1, keys=['MW/TWh', 'MW']
