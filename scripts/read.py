@@ -38,9 +38,14 @@ def weather(input_path, filename, variable_name):
 
     file = os.path.join(input_path, 'weather', filename)
     # Read the netCDF file
-    nc = Dataset(file)
-    time = nc.variables['time'][:]
-    time_units = nc.variables['time'].units
+    # Phase 0 shim: new CDS files are NetCDF4/HDF5, which cannot be opened from non-ASCII paths
+    # on Windows (e.g. 'Universität'); reading the bytes via Python avoids passing the path to HDF5
+    with open(file, 'rb') as f:
+        nc = Dataset(filename, memory=f.read())
+    # Phase 0 shim: the new CDS (since 2024) names the time dimension 'valid_time'
+    time_name = 'time' if 'time' in nc.variables else 'valid_time'
+    time = nc.variables[time_name][:]
+    time_units = nc.variables[time_name].units
     latitude = nc.variables['latitude'][:]
     longitude = nc.variables['longitude'][:]
     variable = nc.variables[variable_name][:]
