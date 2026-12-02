@@ -2,8 +2,7 @@
 
 import pandas as pd
 
-from when2heat.core.misc import localize
-from when2heat.core.misc import group_df_by_multiple_column_levels
+from when2heat.core.misc import group_df_by_multiple_column_levels, localize
 
 # Heating curves: sink temperature [°C] = intercept + slope * ambient air temperature [°C]
 DEFAULT_SINK_CURVES = {
@@ -148,7 +147,9 @@ def finish(cop, correction=.85):
     # Rename columns
     cop.columns = cop.columns.set_levels(['ASHP', 'GSHP', 'WSHP'], level=0)
     cop.columns = cop.columns.set_levels(['floor', 'radiator', 'water'], level=1)
-    cop.columns = pd.MultiIndex.from_tuples([('_'.join([level for level in col_name[0:2]]), col_name[2]) for col_name in cop.columns.values])
+    cop.columns = pd.MultiIndex.from_tuples(
+        [('_'.join([level for level in col_name[0:2]]), col_name[2]) for col_name in cop.columns.values]
+    )
     cop = pd.concat([cop], keys=['COP'], axis=1)
     cop = pd.concat([cop], keys=['coefficient'], axis=1)
     cop = cop.swaplevel(i=0, j=3, axis=1)

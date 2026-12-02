@@ -1,6 +1,7 @@
 
 import os
 import sqlite3
+
 import pandas as pd
 
 
@@ -13,7 +14,7 @@ def shaping(demand, cop):
 
     # Timestamp
     index = pd.DatetimeIndex(df.index)
-    df.index = pd.MultiIndex.from_tuples(zip(
+    df.index = pd.MultiIndex.from_tuples(zip(  # noqa: B905 (equal lengths by construction)
         index.strftime('%Y-%m-%dT%H:%M:%SZ'),
         index.tz_convert('Europe/Brussels').strftime('%Y-%m-%dT%H:%M:%S%z')
     ))
@@ -33,7 +34,7 @@ def shaping(demand, cop):
 
     # Excel
     df_excel = df.copy()
-    df_excel.index = pd.MultiIndex.from_tuples(zip(
+    df_excel.index = pd.MultiIndex.from_tuples(zip(  # noqa: B905 (equal lengths by construction)
         index.strftime('%Y-%m-%dT%H:%M:%SZ'),
         index.tz_convert('Europe/Brussels').strftime('%Y-%m-%dT%H:%M:%S')
     ))

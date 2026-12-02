@@ -23,7 +23,24 @@ dependencies = [
 
 [project.optional-dependencies]
 download = ["cdsapi>=0.7"]
-dev = ["pytest", "ipykernel"]
+dev = ["pytest", "ruff", "ipykernel"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "regression: end-to-end run against a frozen reference (needs downloaded input data, ~1 min)",
+]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["baseline", "regression", "regression_multi", "output", "interim"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# YAML templates for datapackage.json: whitespace and line length are part of the text
+"when2heat/io/metadata.py" = ["W291", "W293", "E501"]
 
 [project.scripts]
 when2heat = "when2heat.cli:main"

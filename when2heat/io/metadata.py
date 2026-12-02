@@ -1,10 +1,11 @@
 
-import json
-import yaml
-import os
 import hashlib
-import shutil
+import json
 import logging
+import os
+import shutil
+
+import yaml
 
 log = logging.getLogger(__name__)
 

@@ -55,7 +55,7 @@ def load(source, directory):
     try:
         cls = SOURCES[source]
     except KeyError:
-        raise ValueError('Unknown statistics source {!r}; available: {}'.format(source, sorted(SOURCES)))
+        raise ValueError('Unknown statistics source {!r}; available: {}'.format(source, sorted(SOURCES))) from None
     log.info('Loading annual statistics: %s from %s', source, directory)
     return cls(directory).load()
 

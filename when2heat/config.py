@@ -12,7 +12,8 @@ from pathlib import Path
 import yaml
 
 from when2heat.core.cop import DEFAULT_SINK_CURVES
-from when2heat.io.download import AREA as DEFAULT_AREA, WIND_YEARS as DEFAULT_WIND_YEARS
+from when2heat.io.download import AREA as DEFAULT_AREA
+from when2heat.io.download import WIND_YEARS as DEFAULT_WIND_YEARS
 from when2heat.io.statistics import SOURCES as STATISTICS_SOURCES
 
 ALL_COUNTRIES = ['AT', 'BE', 'BG', 'CZ', 'CH', 'DE', 'DK',

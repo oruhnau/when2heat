@@ -23,3 +23,4 @@ dependencies:
   - pip
   - pip:
     - cdsapi>=0.7     # new Copernicus CDS API (since Sept 2024)
+    - ruff            # linter (development)

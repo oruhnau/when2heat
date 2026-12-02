@@ -52,6 +52,18 @@ There are three equivalent ways to run When2Heat:
 From Python, the same steps are available as `when2heat.download()`, `when2heat.prepare_statistics()`
 and `when2heat.run()`.
 
+## Development
+
+```
+python -m pytest -m "not regression"   # unit tests, a few seconds
+python -m pytest -m regression         # end-to-end runs against local references in baseline/ (~1 min, needs input data)
+ruff check .                           # linter
+```
+
+The regression tests compare complete runs with frozen reference outputs that are kept locally in `baseline/`
+(not in git); they are skipped if the input data or the references are missing. GitHub Actions runs the linter
+and the unit tests on every push.
+
 ## License
 
 This repository is published under the [MIT License](LICENSE.md).

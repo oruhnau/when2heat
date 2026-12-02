@@ -5,7 +5,7 @@ import logging
 import numpy as np
 import pandas as pd
 
-from when2heat.core.misc import localize, upsample_df, group_df_by_multiple_column_levels
+from when2heat.core.misc import group_df_by_multiple_column_levels, localize, upsample_df
 
 log = logging.getLogger(__name__)
 
@@ -130,7 +130,7 @@ def hourly_factors(table, classes, building):
     # Rows: time of day; for commercial buildings additionally the weekday (0 = Sunday)
     times = classes.index.strftime('%H:%M')
     if building == 'COM':
-        times = list(zip(classes.index.strftime('%w').astype(int), times))
+        times = list(zip(classes.index.strftime('%w').astype(int), times, strict=True))
     rows = table.index.get_indexer(times)
 
     # Columns: temperature class, mapped via the few distinct class values
