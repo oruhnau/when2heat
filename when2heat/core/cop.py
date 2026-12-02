@@ -1,39 +1,57 @@
+"""Heat pump COP: source and sink temperatures, COP curves, demand-weighted aggregation."""
 
-import os
 import pandas as pd
 
-from when2heat.misc import localize
-from when2heat.misc import group_df_by_multiple_column_levels
+from when2heat.core.misc import localize
+from when2heat.core.misc import group_df_by_multiple_column_levels
+
+# Heating curves: sink temperature [°C] = intercept + slope * ambient air temperature [°C]
+DEFAULT_SINK_CURVES = {
+    'radiator': {'intercept': 40, 'slope': -1},
+    'floor': {'intercept': 30, 'slope': -.5},
+    'water': {'intercept': 50, 'slope': 0},
+}
 
 
-def source_temperature(temperature):
+def source_temperature(temperature, source_temperature_difference=5, groundwater_temperature=10):
+    """Heat source temperatures [°C]: ambient air, soil and a constant groundwater temperature.
+
+    Ground and groundwater temperatures are reduced by ``source_temperature_difference`` [K].
+    """
 
     celsius = temperature - 273.15
 
     return pd.concat(
-        [celsius['air'], celsius['soil'] - 5, 0 * celsius['air'] + 10 - 5],
+        [celsius['air'],
+         celsius['soil'] - source_temperature_difference,
+         0 * celsius['air'] + groundwater_temperature - source_temperature_difference],
         keys=['air', 'ground', 'water'],
         names=['source', 'country', 'latitude', 'longitude'],
         axis=1
     )
 
 
-def sink_temperature(temperature):
+def sink_temperature(temperature, sink_curves=None):
+    """Heat sink temperatures [°C] from linear heating curves (see DEFAULT_SINK_CURVES)."""
+
+    if sink_curves is None:
+        sink_curves = DEFAULT_SINK_CURVES
 
     celsius = temperature['air'] - 273.15
 
     return pd.concat(
-        [-1 * celsius + 40, -.5 * celsius + 30, 0 * celsius + 50],
-        keys=['radiator', 'floor', 'water'],
+        [curve['slope'] * celsius + curve['intercept'] for curve in sink_curves.values()],
+        keys=list(sink_curves.keys()),
         names=['sink', 'country', 'latitude', 'longitude'],
         axis=1
     )
 
 
-def spatial_cop(source, sink, cop_parameters):
+def spatial_cop(source, sink, cop_parameters, min_temperature_difference=15):
 
     def cop_curve(delta_t, source_type):
-        delta_t = delta_t.clip(lower=15)
+        # The COP curves are not valid for small temperature differences
+        delta_t = delta_t.clip(lower=min_temperature_difference)
         return sum(cop_parameters.loc[i, source_type] * delta_t ** i for i in range(3))
 
     source_types = source.columns.get_level_values('source').unique()
@@ -120,7 +138,11 @@ def finishing(cop, demand_space, demand_water, correction=.85):
     return cop
 
 
-def validation(cop, heat, output_path, corrected):
+def validation(cop, heat):
+    """Seasonal performance factors for DE in 2011/12 and 2012/13 (hard-coded, bug log #4).
+
+    Returns a DataFrame; write it e.g. with .to_csv(path, sep=';', decimal=',').
+    """
 
     def averages(df):
         return pd.concat(
@@ -154,4 +176,4 @@ def validation(cop, heat, output_path, corrected):
 
     cop = heat/power
 
-    cop.round(2).to_csv(os.path.join(output_path, 'cop_{}.csv'.format(corrected)), sep=';', decimal=',')
+    return cop.round(2)

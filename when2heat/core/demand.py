@@ -1,18 +1,23 @@
+"""Heat demand: reference temperature, BGW/BDEW daily and hourly profiles, scaling, aggregation."""
+
+import logging
 
 import numpy as np
 import pandas as pd
 
-from when2heat.misc import localize, upsample_df, group_df_by_multiple_column_levels
+from when2heat.core.misc import localize, upsample_df, group_df_by_multiple_column_levels
+
+log = logging.getLogger(__name__)
 
 
-def reference_temperature(temperature):
+def reference_temperature(temperature, days=4, decay=.5):
 
     # Daily average
     daily_average = temperature.groupby(pd.Grouper(freq='D')).mean().copy()
 
-    # Weighted mean
-    return sum([.5 ** i * daily_average.shift(i).fillna(method='bfill') for i in range(4)]) / \
-           sum([.5 ** i for i in range(4)])
+    # Weighted mean of the actual and the (days - 1) preceding days with weights decay ** i
+    return sum([decay ** i * daily_average.shift(i).fillna(method='bfill') for i in range(days)]) / \
+           sum([decay ** i for i in range(days)])
 
 
 def adjust_temperature(temperature, heating_thresholds):
@@ -141,9 +146,8 @@ def hourly(daily_df, classes, parameters):
     countries = daily_df.columns.get_level_values('country').unique()
     buildings = daily_df.columns.get_level_values('building').unique()
 
-        
     for country in countries:
-        print(country)
+        log.debug('Hourly factors: %s', country)
         country_results[country] = pd.concat(
             [upsampled[building][country] * hourly_factors(building, classes[country])
                 for building in buildings],

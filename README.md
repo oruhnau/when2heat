@@ -7,14 +7,21 @@ See the [main Jupter notebook](main.ipynb) for further details.
 ## Usage
 
 All settings (countries, years, paths, model parameters) are in [config.yaml](config.yaml).
+There are three equivalent ways to run When2Heat:
 
-```
-python -m when2heat download --config config.yaml   # ERA5 weather and population data
-python -m when2heat run --config config.yaml        # complete pipeline
-```
+1. **Notebook:** open the [processing notebook](processing.ipynb) and run the cells from top to bottom.
+   Intermediate results can be inspected after each step.
+2. **Script:** choose the steps at the top of [run_when2heat.py](run_when2heat.py) and run the file
+   (in VS Code: the ▶ "Run Python File" button).
+3. **Command line:**
+   ```
+   python -m when2heat download --config config.yaml   # ERA5 weather and population data
+   python -m when2heat prepare-statistics --config config.yaml --excel-dir <unzipped JRC-IDEES 2015 files>
+   python -m when2heat run --config config.yaml        # complete pipeline (--resume reuses cached results)
+   ```
 
-The [processing notebook](processing.ipynb) runs the same pipeline step by step for inspection.
-Annual statistics from JRC-IDEES are prepared with the [preprocessing notebook](preprocessing/preprocessing_JRC_IDEES.ipynb).
+From Python, the same steps are available as `when2heat.download()`, `when2heat.prepare_statistics()`
+and `when2heat.run()`.
 
 ## Preparation
 

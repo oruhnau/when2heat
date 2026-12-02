@@ -24,7 +24,14 @@ DATA_FILES = {
     'when2heat_stacked.csv': dict(index_col=[0, 1, 2, 3]),
     'when2heat.xlsx.csv': dict(sep=';', decimal=',', header=[0, 1, 2, 3], index_col=[0, 1]),
 }
-INTERIM_FILES = ['population_DE', 'spatial_space_08', 'spatial_water_08', 'spatial_cop']
+# (file in run interim directory, file in baseline interim directory); the run side lists the
+# current cache names first and falls back to the names of the original notebook
+INTERIM_FILES = [
+    (['population_DE.pkl', 'population_DE'], 'population_DE'),
+    (['spatial_space_2008-2008.pkl', 'spatial_space_08'], 'spatial_space_08'),
+    (['spatial_water_2008-2008.pkl', 'spatial_water_08'], 'spatial_water_08'),
+    (['spatial_cop_2008-2008.pkl', 'spatial_cop'], 'spatial_cop'),
+]
 
 
 def md5(path):
@@ -87,9 +94,11 @@ def compare_outputs(run_dir, base_dir, rtol, atol):
 
 def compare_interim(run_dir, base_dir):
     ok = True
-    for name in INTERIM_FILES:
-        new_path, old_path = os.path.join(run_dir, name), os.path.join(base_dir, name)
-        if not (os.path.isfile(new_path) and os.path.isfile(old_path)):
+    for run_names, name in INTERIM_FILES:
+        old_path = os.path.join(base_dir, name)
+        new_path = next((os.path.join(run_dir, n) for n in run_names
+                         if os.path.isfile(os.path.join(run_dir, n))), None)
+        if new_path is None or not os.path.isfile(old_path):
             print('SKIP  interim/{} (missing)'.format(name))
             continue
         new, old = pd.read_pickle(new_path), pd.read_pickle(old_path)

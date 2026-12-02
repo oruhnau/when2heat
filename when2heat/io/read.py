@@ -1,3 +1,4 @@
+"""Readers for input files. No computation beyond converting files to DataFrames."""
 
 import os
 import pandas as pd
@@ -6,27 +7,21 @@ import datetime as dt
 from netCDF4 import Dataset, num2date
 from shapely.geometry import Point
 
+# ERA5 variable short names in the NetCDF files and the long names used in the file names
+TEMPERATURE_FILES = {
+    't2m': '2m_temperature',
+    'stl1': 'soil_temperature_level_1',
+}
 
-def temperature(input_path, year_start, year_end, parameter):
 
+def temperature(input_path, years, parameter):
+    """Hourly temperature [K] for the given years, columns (latitude, longitude)."""
 
-    df_list = []
-    for year in range(year_start, year_end + 1):
-        if parameter == "t2m":
-            df_int = pd.concat(
-                [weather(input_path, 'ERA_temperature_{}_{}.nc'.format('2m_temperature', year), parameter)],
-                axis=0
-            )
-
-        if parameter == "stl1":
-            df_int = pd.concat(
-                [weather(input_path, 'ERA_temperature_{}_{}.nc'.format('soil_temperature_level_1', year), parameter)],
-                axis=0
-            )
-        df_list.append(df_int)
-    df = pd.concat(df_list, axis = 0)
-
-    return df
+    return pd.concat(
+        [weather(input_path, 'ERA_temperature_{}_{}.nc'.format(TEMPERATURE_FILES[parameter], year), parameter)
+         for year in years],
+        axis=0
+    )
 
 
 def wind(input_path):
@@ -113,21 +108,6 @@ def hourly_parameters(input_path):
 
     return parameters
 
-
-def building_database(input_path):
-
-    return {
-        heat_type: {
-            building_type: pd.read_csv(
-                os.path.join(input_path,
-                             'JRC_IDEES',
-                             '{}_{}.csv'.format(building_type, heat_type)),
-                decimal=',', index_col=0
-            ).apply(pd.to_numeric, downcast='float')
-            for building_type in ['Residential', 'Tertiary']
-        }
-        for heat_type in ['space', 'water']
-    }
 
 def cop_parameters(input_path):
 

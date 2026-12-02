@@ -32,7 +32,7 @@ MONTHS = ['{:02d}'.format(m) for m in range(1, 13)]
 DAYS = ['{:02d}'.format(d) for d in range(1, 32)]
 
 # The original code averages monthly 10 m wind over 1979-2021 (see bug log #6)
-WIND_YEARS = range(1979, 2022)
+WIND_YEARS = list(range(1979, 2022))
 TEMPERATURE_VARIABLES = ['2m_temperature', 'soil_temperature_level_1']
 
 POPULATION_URL = ('https://gisco-services.ec.europa.eu/pub/population-grid/2011/'
@@ -42,7 +42,7 @@ POPULATION_ZIP = 'GEOSTAT-grid-POP-1K-2011-V2-0-1.zip'
 POPULATION_CSV = Path('Version 2_0_1') / 'GEOSTAT_grid_POP_1K_2011_V2_0_1.csv'
 
 
-def era5_request(variable, years, hourly, data_format='netcdf', grid=None):
+def era5_request(variable, years, hourly, data_format='netcdf', grid=None, area=AREA):
     """Return (dataset, request) for a CDS request in the post-2024 format."""
     if hourly:
         dataset = 'reanalysis-era5-single-levels'
@@ -63,26 +63,27 @@ def era5_request(variable, years, hourly, data_format='netcdf', grid=None):
             'month': MONTHS,
             'time': ['00:00'],
         }
-    request.update({'data_format': data_format, 'download_format': 'unarchived', 'area': AREA})
+    request.update({'data_format': data_format, 'download_format': 'unarchived', 'area': list(area)})
     if grid is not None:
         request['grid'] = [grid, grid]
     return dataset, request
 
 
-def weather_jobs(input_path, years, wind=True, temperature=True, data_format='netcdf', grid=None):
+def weather_jobs(input_path, years, wind=True, temperature=True, data_format='netcdf', grid=None,
+                 area=AREA, wind_years=WIND_YEARS):
     """List the (dataset, request, target) jobs for all weather files that are still missing."""
     weather_path = Path(input_path) / 'weather'
     jobs = []
     if wind:
         target = weather_path / 'ERA_wind.nc'
-        jobs.append(era5_request('10m_wind_speed', WIND_YEARS, hourly=False,
-                                 data_format=data_format, grid=grid) + (target,))
+        jobs.append(era5_request('10m_wind_speed', wind_years, hourly=False,
+                                 data_format=data_format, grid=grid, area=area) + (target,))
     if temperature:
         for year in years:
             for variable in TEMPERATURE_VARIABLES:
                 target = weather_path / 'ERA_temperature_{}_{}.nc'.format(variable, year)
                 jobs.append(era5_request(variable, [year], hourly=True,
-                                         data_format=data_format, grid=grid) + (target,))
+                                         data_format=data_format, grid=grid, area=area) + (target,))
 
     missing = []
     for job in jobs:
@@ -94,9 +95,9 @@ def weather_jobs(input_path, years, wind=True, temperature=True, data_format='ne
 
 
 def weather(input_path, years, wind=True, temperature=True, data_format='netcdf', grid=None,
-            dry_run=False):
+            area=AREA, wind_years=WIND_YEARS, dry_run=False):
     """Download ERA5 wind (monthly means) and hourly air/soil temperatures."""
-    jobs = weather_jobs(input_path, years, wind, temperature, data_format, grid)
+    jobs = weather_jobs(input_path, years, wind, temperature, data_format, grid, area, wind_years)
     if not jobs:
         return
     (Path(input_path) / 'weather').mkdir(parents=True, exist_ok=True)

@@ -18,14 +18,37 @@ paths:
   interim: interim
   output: output        # results are written to <output>/<version>
 
+# Model parameters. Values shown are the defaults (published method); omitted keys use them.
 model:
+  # Population mapping
+  population_cell_size: 0.75                # deg, cell around each weather point (bug log #3)
+  # Heat demand
+  reference_temperature_days: 4             # actual day + 3 preceding days
+  reference_temperature_decay: 0.5          # weight of day i: decay ** i
   wind_threshold: 4.4                       # m/s, BGW/BDEW windy locations
   residential_split: {SFH: 0.7, MFH: 0.3}   # split of residential statistics
+  countries_without_statistics: [CH, 'NO']  # no statistics: profiles only ('NO' quoted: YAML reads NO as false)
+  # COP
+  source_temperature_difference: 5          # K, subtracted from ground and groundwater temperature
+  groundwater_temperature: 10               # °C
+  sink_curves:                              # sink temperature = intercept + slope * air temperature (°C)
+    radiator: {intercept: 40, slope: -1}
+    floor: {intercept: 30, slope: -0.5}
+    water: {intercept: 50, slope: 0}
+  cop_min_temperature_difference: 15        # K, lower bound of the COP curves
   cop_correction: 0.85                      # correction of aggregated COP
-  countries_without_statistics: [CH, 'NO']  # no JRC-IDEES data: profiles only ('NO' quoted: YAML reads NO as false)
+
+# Annual statistics for scaling to absolute values (see when2heat/io/statistics.py)
+statistics:
+  source: jrc_idees_2015
+  path: input/JRC_IDEES     # created with: python -m when2heat prepare-statistics --excel-dir <dir>
+
+download:
+  area: [72, -10.5, 36.75, 25.5]    # ERA5 bounding box [north, west, south, east]
+  wind_years: {start: 1979, end: 2021}
 
 output:
   copy_input_data: true           # copy input/ to <output>/<version>/original_data (large)
   checksums_to_repo_root: false   # original notebook copied checksums.txt to the repo root
-  save_safepoints: true           # pickle spatial demand and COP to interim/
+  cache: true                     # save population mapping, spatial demand and COP to interim/
   plot: false                     # inspection plots during preprocessing (notebook)

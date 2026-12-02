@@ -16,5 +16,5 @@ paths:
 output:
   copy_input_data: false
   checksums_to_repo_root: false
-  save_safepoints: true
+  cache: true
   plot: false
