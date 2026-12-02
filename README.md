@@ -4,6 +4,35 @@ This repository contains scripts that compile heat demand and COP time series fo
 
 See the [main Jupter notebook](main.ipynb) for further details.
 
+## Installation
+
+Once, with [Miniconda](https://docs.conda.io/en/latest/miniconda.html) installed, in the "Anaconda Prompt"
+(Windows) or a terminal, inside this folder:
+
+```
+conda env create -f environment.yml
+conda activate when2heat
+pip install -e . --no-deps
+```
+
+In VS Code, select the `when2heat` environment as Python interpreter (bottom right, or
+"Python: Select Interpreter") and as kernel for the notebook (top right of the notebook).
+
+**Input data:**
+
+* Weather data is downloaded from the Copernicus Climate Data Store. This needs a free CDS account,
+  the ERA5 licence accepted once on the CDS website, and a file `.cdsapirc` in your user folder
+  (Windows: `C:\Users\<name>\.cdsapirc`) containing
+  ```
+  url: https://cds.climate.copernicus.eu/api
+  key: <your personal access token from your CDS profile page>
+  ```
+* Annual statistics: download the files "JRC-IDEES-2015_All_xlsx_<COUNTRY>.zip" from
+  [JRC-IDEES](https://data.jrc.ec.europa.eu/dataset/jrc-10110-10001) and unzip them into one folder.
+
+`environment-legacy.yml` describes the environment of the original code (Python 3.7); it is only needed to
+reproduce old results.
+
 ## Usage
 
 All settings (countries, years, paths, model parameters) are in [config.yaml](config.yaml).
@@ -22,12 +51,6 @@ There are three equivalent ways to run When2Heat:
 
 From Python, the same steps are available as `when2heat.download()`, `when2heat.prepare_statistics()`
 and `when2heat.run()`.
-
-## Preparation
-
-To work on the Notebooks locally see the installation instructions in the
-[wiki](https://github.com/Open-Power-System-Data/common/wiki/Tutorial-to-run-OPSD-scripts). 
-Note that the requirements can be found in the environment.yml file.
 
 ## License
 

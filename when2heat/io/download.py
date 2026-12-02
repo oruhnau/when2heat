@@ -9,9 +9,6 @@ CDS credentials: ~/.cdsapirc with
     key: <personal access token>
 and the ERA5 licence accepted once in the CDS web portal.
 
-``cdsapi>=0.7`` may not install in the legacy Python 3.7 environment; in that case run
-``python -m when2heat download`` from a separate, current environment.
-
 Existing files are skipped. Downloads go to a ``.part`` file first and are renamed only when
 complete, so an interrupted run never leaves a file that is mistaken for a finished one.
 """

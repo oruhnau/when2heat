@@ -99,9 +99,9 @@ def finishing(cop, demand_space, demand_water, correction=.85):
     sinks = cop.columns.get_level_values('sink').unique()
     power = pd.concat(
         [pd.concat(
-            [(demand_water / cop[source][sink]).groupby(level=0, axis=1).sum()
+            [(demand_water / cop[source][sink]).T.groupby(level=0).sum().T
              if sink == 'water' else
-             (demand_space / cop[source][sink]).groupby(level=0, axis=1).sum()
+             (demand_space / cop[source][sink]).T.groupby(level=0).sum().T
              for sink in sinks],
             keys=sinks, axis=1
         ) for source in sources],
@@ -109,9 +109,9 @@ def finishing(cop, demand_space, demand_water, correction=.85):
     )
     heat = pd.concat(
         [pd.concat(
-            [demand_water.groupby(level=0, axis=1).sum()
+            [demand_water.T.groupby(level=0).sum().T
              if sink == 'water' else
-             demand_space.groupby(level=0, axis=1).sum()
+             demand_space.T.groupby(level=0).sum().T
              for sink in sinks], ##
             keys=sinks, axis=1
         ) for source in sources],
@@ -123,7 +123,7 @@ def finishing(cop, demand_space, demand_water, correction=.85):
     cop = (cop * correction).round(2)
 
     # Fill NA at the end and the beginning of the dataset arising from different local times
-    cop = cop.fillna(method='bfill').fillna(method='ffill')
+    cop = cop.bfill().ffill()
 
     # Rename columns
     cop.columns = cop.columns.set_levels(['ASHP', 'GSHP', 'WSHP'], level=0)

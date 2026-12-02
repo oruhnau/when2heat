@@ -1,25 +1,41 @@
+"""Time series helpers: time zones, up-sampling, aggregation over column levels."""
 
-import pytz
+import numpy as np
 import pandas as pd
 
+# Time zone per country (as given by pytz.country_timezones[country][0] in the original code)
+TIMEZONES = {
+    'AT': 'Europe/Vienna', 'BE': 'Europe/Brussels', 'BG': 'Europe/Sofia', 'CZ': 'Europe/Prague',
+    'CH': 'Europe/Zurich', 'DE': 'Europe/Berlin', 'DK': 'Europe/Copenhagen', 'EE': 'Europe/Tallinn',
+    'ES': 'Europe/Madrid', 'FI': 'Europe/Helsinki', 'FR': 'Europe/Paris', 'GB': 'Europe/London',
+    'GR': 'Europe/Athens', 'HR': 'Europe/Zagreb', 'HU': 'Europe/Budapest', 'IE': 'Europe/Dublin',
+    'IT': 'Europe/Rome', 'LT': 'Europe/Vilnius', 'LU': 'Europe/Luxembourg', 'LV': 'Europe/Riga',
+    'NL': 'Europe/Amsterdam', 'NO': 'Europe/Oslo', 'PL': 'Europe/Warsaw', 'PT': 'Europe/Lisbon',
+    'RO': 'Europe/Bucharest', 'SE': 'Europe/Stockholm', 'SI': 'Europe/Ljubljana', 'SK': 'Europe/Bratislava',
+}
 
-def localize(df, country, ambiguous=None):
 
-    # The exceptions below correct for daylight saving time
-    try:
-        df.index = df.index.tz_localize(pytz.country_timezones[country][0], ambiguous=ambiguous)
-        return df
+def localize(df, country):
+    """Interpret the naive time index as local time of the country, handling daylight saving time.
 
-    # Delete values that do not exist because of daylight saving time
-    except pytz.NonExistentTimeError as err:
-        return localize(df.loc[df.index != err.args[0], ], country)
+    - Local times that do not exist (clock change in spring) are dropped.
+    - Local times that exist twice (clock change in autumn) are duplicated: one row for summer
+      time and one for winter time, with identical values.
+    """
+    tz = TIMEZONES[country]
+    n = len(df.index)
+    as_summer_time = df.index.tz_localize(tz, ambiguous=np.ones(n, dtype=bool), nonexistent='NaT')
+    as_winter_time = df.index.tz_localize(tz, ambiguous=np.zeros(n, dtype=bool), nonexistent='NaT')
 
-    # Duplicate values that exist twice because of daylight saving time
-    except pytz.AmbiguousTimeError as err:
-        idx = pd.Timestamp(err.args[0].split("from ")[1].split(",")[0])
-        unambiguous_df = localize(df.loc[df.index != idx, ], country)
-        ambiguous_df = localize(df.loc[[idx, idx], ], country, ambiguous=[True, False])
-        return unambiguous_df.append(ambiguous_df).sort_index()
+    exists = ~as_summer_time.isna()
+    ambiguous = exists & (as_summer_time != as_winter_time)
+
+    main = df.loc[exists].copy()
+    main.index = as_summer_time[exists]
+    duplicates = df.loc[ambiguous].copy()
+    duplicates.index = as_winter_time[ambiguous]
+
+    return pd.concat([main, duplicates]).sort_index()
 
 
 def upsample_df(df, resolution):
@@ -36,17 +52,19 @@ def upsample_df(df, resolution):
     df.loc[df.index[-1] + freq, :] = df.iloc[-1, :]
 
     # Up-sample
-    df = df.resample(resolution).pad()
+    df = df.resample(resolution).ffill()
 
     # Drop the temporal low-resolution value
-    df.drop(df.index[-1], inplace=True)
+    df = df.drop(df.index[-1])
 
     return df
 
 
 def group_df_by_multiple_column_levels(df, column_levels):
+    """Sum columns that share the same values in ``column_levels`` (all other levels are aggregated)."""
 
-    df = df.groupby(df.columns.droplevel(list(set(df.columns.names) - set(column_levels))), axis=1).sum()
+    keys = df.columns.droplevel(list(set(df.columns.names) - set(column_levels)))
+    df = df.T.groupby(keys).sum().T
     df.columns = pd.MultiIndex.from_tuples(df.columns, names=column_levels)
 
     return df

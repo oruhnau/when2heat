@@ -29,7 +29,7 @@ def shaping(demand, cop):
     stacked = df.copy()
     stacked.index = stacked.index.droplevel(['cet_cest_timestamp'])
     stacked.columns = stacked.columns.droplevel(['unit'])
-    stacked = stacked.transpose().stack(dropna=True).to_frame(name='data')
+    stacked = stacked.transpose().stack(future_stack=True).dropna().to_frame(name='data')
 
     # Excel
     df_excel = df.copy()

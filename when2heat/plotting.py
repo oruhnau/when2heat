@@ -5,9 +5,8 @@ from shapely.geometry import Point
 
 
 def _points(series, column):
-    gdf = gpd.GeoDataFrame(series, columns=[column])
-    gdf['geometry'] = gdf.index.map(lambda i: Point(reversed(i)))
-    return gdf
+    return gpd.GeoDataFrame(series.rename(column).to_frame(),
+                            geometry=[Point(reversed(i)) for i in series.index])
 
 
 def population(mapped_population, country):

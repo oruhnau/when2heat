@@ -16,7 +16,7 @@ def reference_temperature(temperature, days=4, decay=.5):
     daily_average = temperature.groupby(pd.Grouper(freq='D')).mean().copy()
 
     # Weighted mean of the actual and the (days - 1) preceding days with weights decay ** i
-    return sum([decay ** i * daily_average.shift(i).fillna(method='bfill') for i in range(days)]) / \
+    return sum([decay ** i * daily_average.shift(i).bfill() for i in range(days)]) / \
            sum([decay ** i for i in range(days)])
 
 
@@ -66,7 +66,7 @@ def daily_water(temperature, wind, all_parameters, wind_threshold=4.4):
         celsius = t - 273.15  # The temperature input is in Kelvin
 
         # Below 15 °C, the water heating demand is not defined and assumed to stay constant
-        celsius.clip(15, inplace=True)
+        celsius = celsius.clip(lower=15)
 
         return parameters['m_w'] * celsius + parameters['b_w'] + parameters['D']
 
@@ -119,6 +119,15 @@ def hourly_water(daily_df, temperature, parameters):
     return hourly(daily_df, classes, parameters)
 
 
+def _lookup(table, row_labels, column_labels):
+    """table.loc[row_labels[i], column_labels[i]] for all i (replaces DataFrame.lookup)."""
+    rows = table.index.get_indexer(row_labels)
+    columns = table.columns.get_indexer(column_labels)
+    if (rows < 0).any() or (columns < 0).any():
+        raise KeyError('Hourly factor lookup: unknown time or temperature class')
+    return table.to_numpy()[rows, columns]
+
+
 def hourly(daily_df, classes, parameters):
 
     def hourly_factors(building, country_classes):
@@ -135,7 +144,7 @@ def hourly(daily_df, classes, parameters):
             times = list(zip(weekdays, times))
 
         for column in country_classes.columns:
-            slp[column] = parameters[building].lookup(times, country_classes.loc[:, column])
+            slp[column] = _lookup(parameters[building], times, country_classes.loc[:, column])
 
         return slp
 
@@ -236,25 +245,27 @@ def combine(space, water):
 
     # Aggregation of building types for absolute values
     dfx = df.loc[:, df.columns.get_level_values('unit') == 'MW']
-    dfx = dfx.groupby(dfx.columns.droplevel('building_type'), axis=1).sum()
+    dfx = dfx.T.groupby(dfx.columns.droplevel('building_type')).sum().T
     dfx.columns = pd.MultiIndex.from_tuples(dfx.columns)
     dfx = pd.concat([dfx['space'], dfx['water'], dfx['space'] + dfx['water']], axis=1,
                     keys=['space', 'water', 'total'], names=['attribute', 'country', 'unit'])
 
     # Rename columns
+    # (level names must match dfx: pandas >= 2 drops differing names when concatenating)
     df.columns = pd.MultiIndex.from_tuples(
         [('_'.join([level for level in [col_name[0], col_name[3]]]), col_name[1], col_name[2])
-         for col_name in df.columns.values]
+         for col_name in df.columns.values],
+        names=['attribute', 'country', 'unit']
     )
 
     # Combine building-specific and aggregated time series, round, restore nan
     df = pd.concat([dfx, df], axis=1).round()
-    df.replace(0, float('nan'), inplace=True)
+    df = df.replace(0, float('nan'))
 
     # Fill NA at the end and the beginning of the dataset arising from different local times
     df_short = df.loc[:, df.columns.get_level_values('unit') == 'MW'].copy().dropna(how='all')
-    df = df.fillna(method='bfill').fillna(method='ffill')
-    df[df_short.columns] = df_short.fillna(method='bfill').fillna(method='ffill')
+    df = df.bfill().ffill()
+    df[df_short.columns] = df_short.bfill().ffill()
 
     # Swap MultiIndex
     df = pd.concat([

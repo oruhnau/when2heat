@@ -5,7 +5,8 @@ it was computed with. ``load`` only returns an entry if the fingerprint matches,
 countries, years or model parameters never silently reuses stale results. Code changes are not
 part of the fingerprint: after changing computation code, run without --resume.
 
-Pickles are tied to the pandas version that wrote them; the format will be revisited when the
+Pickles are tied to the pandas version that wrote them; entries from another pandas major.minor
+version are recomputed. The format will be revisited when the
 data structures change (refactoring plan, Phase 3/4).
 """
 
@@ -19,6 +20,10 @@ from pathlib import Path
 import pandas as pd
 
 log = logging.getLogger(__name__)
+
+
+def _major_minor(version):
+    return tuple(str(version).split('.')[:2])
 
 
 def fingerprint(settings):
@@ -47,6 +52,10 @@ class Cache:
             meta = json.load(f)
         if meta.get('fingerprint') != fingerprint(settings):
             log.info('Cache %s exists but was computed with other settings, recomputing', name)
+            return None
+        if _major_minor(meta.get('pandas')) != _major_minor(pd.__version__):
+            log.info('Cache %s was written with pandas %s (now %s), recomputing',
+                     name, meta.get('pandas'), pd.__version__)
             return None
         log.info('Loading %s from cache (%s)', name, meta.get('created'))
         with open(str(data_path), 'rb') as f:

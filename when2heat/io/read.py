@@ -1,10 +1,10 @@
 """Readers for input files. No computation beyond converting files to DataFrames."""
 
 import os
-import pandas as pd
+
 import geopandas as gpd
-import datetime as dt
-from netCDF4 import Dataset, num2date
+import pandas as pd
+import xarray as xr
 from shapely.geometry import Point
 
 # ERA5 variable short names in the NetCDF files and the long names used in the file names
@@ -30,31 +30,26 @@ def wind(input_path):
 
 
 def weather(input_path, filename, variable_name):
+    """ERA5 variable as DataFrame: index time (naive UTC), columns (latitude, longitude)."""
 
     file = os.path.join(input_path, 'weather', filename)
-    # Read the netCDF file
-    # Phase 0 shim: new CDS files are NetCDF4/HDF5, which cannot be opened from non-ASCII paths
-    # on Windows (e.g. 'Universität'); reading the bytes via Python avoids passing the path to HDF5
-    with open(file, 'rb') as f:
-        nc = Dataset(filename, memory=f.read())
-    # Phase 0 shim: the new CDS (since 2024) names the time dimension 'valid_time'
-    time_name = 'time' if 'time' in nc.variables else 'valid_time'
-    time = nc.variables[time_name][:]
-    time_units = nc.variables[time_name].units
-    latitude = nc.variables['latitude'][:]
-    longitude = nc.variables['longitude'][:]
-    variable = nc.variables[variable_name][:]
 
-    # Transform to pd.DataFrame
-    index = pd.Index(num2date(time, time_units, only_use_python_datetimes=True), name='time')
+    # The file is passed as a Python file object: HDF5 cannot open paths with non-ASCII
+    # characters on Windows (e.g. 'Universität')
+    with open(file, 'rb') as f, xr.open_dataset(f) as ds:
+        # The new CDS (since 2024) names the time dimension 'valid_time'
+        time_name = 'time' if 'time' in ds.dims else 'valid_time'
+        values = ds[variable_name].transpose(time_name, 'latitude', 'longitude').values
+        time = ds[time_name].values
+        latitude = ds['latitude'].values
+        longitude = ds['longitude'].values
 
-    index = index.map(lambda x: dt.datetime(x.year, x.month, x.day, x.hour, x.minute, x.second))
+    return pd.DataFrame(
+        data=values.reshape(len(time), len(latitude) * len(longitude)),
+        index=pd.DatetimeIndex(time, name='time'),
+        columns=pd.MultiIndex.from_product([latitude, longitude], names=('latitude', 'longitude'))
+    )
 
-    df = pd.DataFrame(data=variable.reshape(len(time), len(latitude) * len(longitude)),
-                      index=index,
-                      columns=pd.MultiIndex.from_product([latitude, longitude], names=('latitude', 'longitude')))
-
-    return df
 
 def population(input_path):
 
@@ -66,16 +61,11 @@ def population(input_path):
                      usecols=['GRD_ID', 'TOT_P', 'CNTR_CODE'],
                      index_col='GRD_ID')
 
-    # Make GeoDataFrame from the the coordinates in the index
-    gdf = gpd.GeoDataFrame(df)
-    gdf['geometry'] = df.index.map(lambda i: Point(
+    # Make GeoDataFrame from the coordinates in the grid cell ID (cell centres, ETRS89-LAEA)
+    geometry = df.index.map(lambda i: Point(
         [1000 * float(x) + 500 for x in reversed(i.split('N')[1].split('E'))]
     ))
-
-    # Transform coordinate reference system to 'latitude/longitude'
-    gdf.crs = {'init': 'epsg:3035'}
-
-    return gdf
+    return gpd.GeoDataFrame(df, geometry=list(geometry), crs='EPSG:3035')
 
 
 def daily_parameters(input_path):

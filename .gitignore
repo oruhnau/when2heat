@@ -13,3 +13,4 @@ daily_water
 __pycache__/
 regression/
 .ipynb_checkpoints/
+*.egg-info/

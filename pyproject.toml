@@ -8,18 +8,22 @@ version = "0.1.0"
 description = "Hourly heat demand and heat pump COP time series for European countries"
 readme = "README.md"
 license = {file = "LICENSE.md"}
-# Phase 1 still runs in the legacy environment (environment.yml); upgrade follows in Phase 3
-requires-python = ">=3.7"
+requires-python = ">=3.11"
 dependencies = [
-    "pandas",
-    "geopandas",
-    "netCDF4",
+    "pandas>=2.2,<3",
+    "numpy",
+    "geopandas>=1.0",
+    "shapely>=2.0",
+    "xarray",
+    "h5netcdf",
     "pyyaml",
     "openpyxl",
+    "matplotlib",
 ]
 
 [project.optional-dependencies]
 download = ["cdsapi>=0.7"]
+dev = ["pytest", "ipykernel"]
 
 [project.scripts]
 when2heat = "when2heat.cli:main"

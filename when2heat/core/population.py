@@ -17,11 +17,9 @@ def weather_grid(weather_columns, cell_size=.75):
     Note: ERA5 files from the current CDS have 0.25 deg resolution while cells are 0.75 deg wide,
     so cells overlap (bug log #3). Kept for reproducibility.
     """
-    grid = gpd.GeoDataFrame(index=weather_columns)
-    grid['geometry'] = grid.index.map(lambda i: Point(reversed(i)))
-
-    # Set coordinate reference system to 'latitude/longitude'
-    grid.crs = {'init': 'epsg:4326'}
+    # Weather points in 'latitude/longitude'
+    grid = gpd.GeoDataFrame(index=weather_columns,
+                            geometry=[Point(reversed(i)) for i in weather_columns], crs='EPSG:4326')
 
     # Make polygons around the weather points
     grid['geometry'] = grid.geometry.apply(lambda point: point.buffer(cell_size / 2, cap_style=3))
@@ -43,10 +41,10 @@ def map_country(population, grid, country):
     gdf = population[population['CNTR_CODE'] == code].copy()
 
     # Align coordinate reference systems
-    gdf = gdf.to_crs({'init': 'epsg:4326'})
+    gdf = gdf.to_crs('EPSG:4326')
 
     # Spatial join
-    gdf = gpd.sjoin(gdf, grid, how="left", op='within')
+    gdf = gpd.sjoin(gdf, grid, how='left', predicate='within')
 
     # Sum up population
     return gdf.groupby('index_right')['TOT_P'].sum()
