@@ -84,7 +84,8 @@ def compare_frames(new, old, rtol, atol, check_sums=False):
         problems.append('NaN pattern differs in {} cells'.format(int(nan_mismatch.sum())))
 
     diff = np.abs(np.nan_to_num(a) - np.nan_to_num(b))
-    close = diff <= atol + rtol * np.abs(np.nan_to_num(b))
+    # (small epsilon: e.g. 3.27 - 3.26 = 0.010000000000000231 must count as one rounding step of 0.01)
+    close = diff <= atol * (1 + 1e-9) + rtol * np.abs(np.nan_to_num(b))
     n_diff = int((diff > 0).sum())
     if n_diff:
         info.append('{} of {} values differ ({:.2%}), max abs diff {:.3g}'.format(

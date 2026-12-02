@@ -40,6 +40,7 @@ def daily_heat(temperature, wind, all_parameters, wind_threshold=4.4):
     # This is implemented in the following and passed to the general daily function
 
     def heat_function(t, parameters):
+        # t: DataFrame of daily temperatures (all locations at once)
 
         celsius = t - 273.15  # The temperature input is in Kelvin
 
@@ -47,9 +48,9 @@ def daily_heat(temperature, wind, all_parameters, wind_threshold=4.4):
                 1 + (parameters['B'] / (celsius - 40)) ** parameters['C']
         ) + parameters['D']
 
-        linear = pd.DataFrame(
-            [parameters['m_{}'.format(i)] * celsius + parameters['b_{}'.format(i)] for i in ['s', 'w']]
-        ).max()
+        # Maximum of the two linear terms (NaN-ignoring, like DataFrame.max)
+        linear = np.fmax(*[parameters['m_{}'.format(i)] * celsius + parameters['b_{}'.format(i)]
+                           for i in ['s', 'w']])
 
         return sigmoid + linear
 
@@ -83,9 +84,10 @@ def daily(temperature, wind, all_parameters, func, wind_threshold=4.4):
 
     buildings = ['SFH', 'MFH', 'COM']
 
+    # func is evaluated on all locations of a wind class at once (element-wise operations)
     return pd.concat(
         [pd.concat(
-            [temperature[locations].apply(func, parameters=all_parameters[(building, windiness)])
+            [func(temperature[locations], all_parameters[(building, windiness)])
              for windiness, locations in windy_locations.items()],
             axis=1
         ) for building in buildings],
@@ -101,7 +103,7 @@ def hourly_heat(daily_df, temperature, parameters):
     classes = upsample_df(
         (np.ceil(((temperature - 273.15) / 5).astype('float64')) * 5).clip(lower=-15, upper=30),
         '60min'
-    ).astype(int).astype(str)
+    ).astype(int)
 
     return hourly(daily_df, classes, parameters)
 
@@ -114,39 +116,35 @@ def hourly_water(daily_df, temperature, parameters):
     classes = upsample_df(
         pd.DataFrame(30, index=temperature.index, columns=temperature.columns),
         '60min'
-    ).astype(int).astype(str)
+    ).astype(int)
 
     return hourly(daily_df, classes, parameters)
 
 
-def _lookup(table, row_labels, column_labels):
-    """table.loc[row_labels[i], column_labels[i]] for all i (replaces DataFrame.lookup)."""
-    rows = table.index.get_indexer(row_labels)
-    columns = table.columns.get_indexer(column_labels)
-    if (rows < 0).any() or (columns < 0).any():
-        raise KeyError('Hourly factor lookup: unknown time or temperature class')
-    return table.to_numpy()[rows, columns]
+def hourly_factors(table, classes, building):
+    """Hourly factors from BGW 2006 by time of day (and weekday for COM) and temperature class.
+
+    table: factors with times ('HH:MM', or (weekday, 'HH:MM') for COM) as index and temperature
+    classes ('-15' ... '30') as columns. classes: integer temperature classes, hourly index.
+    """
+    # Rows: time of day; for commercial buildings additionally the weekday (0 = Sunday)
+    times = classes.index.strftime('%H:%M')
+    if building == 'COM':
+        times = list(zip(classes.index.strftime('%w').astype(int), times))
+    rows = table.index.get_indexer(times)
+
+    # Columns: temperature class, mapped via the few distinct class values
+    class_values, codes = np.unique(classes.to_numpy(), return_inverse=True)
+    class_columns = table.columns.get_indexer([str(c) for c in class_values])
+
+    if (rows < 0).any() or (class_columns < 0).any():
+        raise KeyError('Hourly factor lookup for {}: unknown time or temperature class'.format(building))
+
+    columns = class_columns[codes.reshape(classes.shape)]
+    return pd.DataFrame(table.to_numpy()[rows[:, None], columns], index=classes.index, columns=classes.columns)
 
 
 def hourly(daily_df, classes, parameters):
-
-    def hourly_factors(building, country_classes):
-
-        # This function selects hourly factors from BGW 2006 by time and temperature class
-        slp = pd.DataFrame(index=country_classes.index, columns=country_classes.columns)
-
-        # Time includes the hour of the day
-        times = country_classes.index.map(lambda x: x.strftime('%H:%M'))
-
-        # For commercial buildings, time additionally includes the weekday
-        if building == 'COM':
-            weekdays = country_classes.index.map(lambda x: int(x.strftime('%w')))
-            times = list(zip(weekdays, times))
-
-        for column in country_classes.columns:
-            slp[column] = _lookup(parameters[building], times, country_classes.loc[:, column])
-
-        return slp
 
     country_results = {}
     # Upsample daily_df to 60 minutes
@@ -158,7 +156,7 @@ def hourly(daily_df, classes, parameters):
     for country in countries:
         log.debug('Hourly factors: %s', country)
         country_results[country] = pd.concat(
-            [upsampled[building][country] * hourly_factors(building, classes[country])
+            [upsampled[building][country] * hourly_factors(parameters[building], classes[country], building)
                 for building in buildings],
             keys=buildings, names=['building', 'latitude', 'longitude'], axis=1
         )
@@ -233,11 +231,28 @@ def finishing(df, mapped_population, building_database, residential_split=None,
                      names=['country', 'unit', 'building_type', 'latitude', 'longitude'])
 
 
-def combine(space, water):
+def aggregate(spatial):
+    """Spatial aggregation: sum over grid points per country, unit and building type.
 
-    # Spatial aggregation
-    space = group_df_by_multiple_column_levels(space, ['country', 'unit', 'building_type'])
-    water = group_df_by_multiple_column_levels(water, ['country', 'unit', 'building_type'])
+    Works per country or for several countries at once (results are identical per country).
+    """
+    return group_df_by_multiple_column_levels(spatial, ['country', 'unit', 'building_type'])
+
+
+def combine(space, water):
+    """Aggregate spatial space and water heating demand and combine them (all countries at once)."""
+    return combine_aggregated(aggregate(space), aggregate(water))
+
+
+def combine_aggregated(space, water):
+    """Combine country-aggregated space and water heating demand into the output format.
+
+    space, water: results of ``aggregate`` for all countries, concatenated along the columns.
+    This step must see all countries together: filling the hours at the start and end that are
+    missing because of different local times depends on all countries (see dropna below).
+    """
+    # Same column order as aggregating all countries at once
+    space, water = space.sort_index(axis=1), water.sort_index(axis=1)
 
     # Merge space and water
     df = pd.concat([space, water], axis=1, keys=['space', 'water'],

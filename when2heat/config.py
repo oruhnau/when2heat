@@ -112,13 +112,17 @@ class Config:
     def wind_years(self):
         return list(range(self.download.wind_years['start'], self.download.wind_years['end'] + 1))
 
-    def cache_settings(self, stage):
-        """Settings that determine the result of a stage (used as cache fingerprint)."""
+    def cache_settings(self, stage, country=None):
+        """Settings that determine the result of a stage (used as cache fingerprint).
+
+        With ``country``, the settings of one country's results, which do not depend on the
+        other selected countries.
+        """
         if stage == 'population':
             return {'input': str(self.paths.input), 'cell_size': self.model.population_cell_size}
         return {
             'stage': stage,
-            'countries': self.countries,
+            'countries': [country] if country is not None else self.countries,
             'years': [self.year_start, self.year_end],
             'input': str(self.paths.input),
             'wind_years': self.download.wind_years,

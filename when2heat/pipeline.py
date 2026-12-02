@@ -5,12 +5,17 @@ the order of calls reproduces the original processing notebook exactly. Each sta
 config and the results of earlier stages, so the notebook can run them one by one, while
 ``run`` executes everything.
 
+Heat demand and COP are computed country by country (``run_countries``), so memory use depends
+on the largest country, not on the number of countries.
+
 Intermediate results are cached in the interim directory (``output.cache``):
 - the population mapping per country is always reused if computed with the same settings;
-- spatial demand and COP are only reused with ``resume=True`` (``--resume`` on the command line),
-  and only if countries, years and model parameters are unchanged.
+- national results per country are only reused with ``resume=True`` (``--resume`` on the command
+  line), and only if years and model parameters are unchanged. An interrupted run can thus be
+  resumed country by country.
 """
 
+import functools
 import logging
 import os
 import shutil
@@ -33,11 +38,22 @@ class Preprocessed:
     temperature: pd.DataFrame
 
 
-@dataclass
-class Demand:
-    spatial_space: pd.DataFrame
-    spatial_water: pd.DataFrame
-    final_heat: pd.DataFrame
+def deterministic(func=None):
+    """Context (or decorator) in which results do not depend on how many countries are computed together.
+
+    pandas evaluates arithmetic on large DataFrames (> 1e6 values) with numexpr and on small ones
+    with numpy; both can differ in the last bit, which flips values at rounding boundaries (e.g. the
+    spatial COP of a country computed alone or together with other countries). Disabling numexpr
+    makes all frame sizes use numpy.
+    """
+    if func is None:
+        return pd.option_context('compute.use_numexpr', False)
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with pd.option_context('compute.use_numexpr', False):
+            return func(*args, **kwargs)
+    return wrapper
 
 
 def _cache(cfg):
@@ -74,6 +90,7 @@ def map_population(cfg):
     return mapped_population
 
 
+@deterministic
 def run_preprocessing(cfg):
     """Re-map population to the weather grid, average wind, filter weather data by country."""
     for path in [cfg.paths.input, cfg.paths.interim]:
@@ -99,95 +116,140 @@ def run_preprocessing(cfg):
     return Preprocessed(mapped_population, wind, temperature)
 
 
-# ------------------------------------------------------------------------------- demand
+# -------------------------------------------------------------- demand and COP per country
 
-def compute_spatial_demand(cfg, pre):
-    """Spatial hourly space and water heating demand (normalised and scaled)."""
+@dataclass
+class CountryResult:
+    """Spatial results of one country (only kept while the country is processed)."""
+    spatial_space: pd.DataFrame
+    spatial_water: pd.DataFrame
+    spatial_cop: pd.DataFrame
+
+
+@dataclass
+class Results:
+    """National results of all countries."""
+    final_heat: pd.DataFrame
+    final_cop: pd.DataFrame
+
+
+def _country_inputs(pre, country):
+    """Preprocessed data of one country (keeping the 'country' level)."""
+    return Preprocessed(
+        mapped_population={country: pre.mapped_population[country]},
+        wind=pre.wind.xs(country, level='country', drop_level=False),
+        temperature=pre.temperature.xs(country, level='country', axis=1, drop_level=False),
+    )
+
+
+def check_statistics(cfg, annual):
+    """Fail early with a clear message if annual statistics are missing for a country."""
+    needed = [c for c in cfg.countries if c not in cfg.model.countries_without_statistics]
+    for application, sectors in annual.items():
+        for sector, df in sectors.items():
+            missing = [c for c in needed if c not in df.index]
+            if missing:
+                raise ValueError(
+                    'No annual statistics ({} {}) for {} in {}. Prepare them (prepare-statistics) or add the '
+                    'countries to model.countries_without_statistics.'.format(
+                        sector, application, missing, cfg.statistics.path))
+
+
+@deterministic
+def compute_country(cfg, pre, country, annual=None):
+    """Spatial heat demand and COP of one country.
+
+    Useful in the notebook to inspect spatial results of a single country.
+    """
     input_path = str(cfg.paths.input)
     params = cfg.model
+    pre = _country_inputs(pre, country)
+    if annual is None:
+        annual = statistics.load(cfg.statistics.source, cfg.statistics.path)
 
-    log.info('Demand: reference temperature and heating threshold adjustment')
+    # Heat demand: reference temperature, heating threshold adjustment
     reference_temperature = demand.reference_temperature(pre.temperature['air'],
                                                          days=params.reference_temperature_days,
                                                          decay=params.reference_temperature_decay)
     heating_thresholds = read.heating_thresholds(input_path)
     adjusted_temperature = demand.adjust_temperature(reference_temperature, heating_thresholds)
 
-    log.info('Demand: daily demand')
+    # Daily demand
     daily_parameters = read.daily_parameters(input_path)
     daily_heat = demand.daily_heat(adjusted_temperature, pre.wind, daily_parameters,
                                    wind_threshold=params.wind_threshold)
     daily_water = demand.daily_water(adjusted_temperature, pre.wind, daily_parameters,
                                      wind_threshold=params.wind_threshold)
 
-    # Hourly factors use the unadjusted reference temperature, as in the original notebook
-    log.info('Demand: hourly demand')
+    # Hourly demand; hourly factors use the unadjusted reference temperature, as in the original notebook
     hourly_parameters = read.hourly_parameters(input_path)
     hourly_heat = demand.hourly_heat(daily_heat, reference_temperature, hourly_parameters)
     hourly_water = demand.hourly_water(daily_water, reference_temperature, hourly_parameters)
     hourly_space = (hourly_heat - hourly_water).clip(lower=0)
+    del daily_heat, daily_water, hourly_heat
 
-    log.info('Demand: weighting and scaling')
-    annual = statistics.load(cfg.statistics.source, cfg.statistics.path)
+    # Weighting with population, normalisation and scaling to annual statistics
     finishing_kwargs = dict(residential_split=params.residential_split,
                             countries_without_statistics=params.countries_without_statistics)
     spatial_space = demand.finishing(hourly_space, pre.mapped_population, annual['space'], **finishing_kwargs)
     spatial_water = demand.finishing(hourly_water, pre.mapped_population, annual['water'], **finishing_kwargs)
-    return spatial_space, spatial_water
+    del hourly_space, hourly_water
 
-
-def run_demand(cfg, pre, resume=False):
-    """Spatial and country-aggregated heat demand time series."""
-    cache = _cache(cfg)
-    settings = cfg.cache_settings('demand')
-    names = ['spatial_space_' + _years_tag(cfg), 'spatial_water_' + _years_tag(cfg)]
-
-    cached = [cache.load(name, settings) for name in names] if resume else [None, None]
-    if all(c is not None for c in cached):
-        spatial_space, spatial_water = cached
-    else:
-        spatial_space, spatial_water = compute_spatial_demand(cfg, pre)
-        for name, df in zip(names, [spatial_space, spatial_water]):
-            cache.save(name, df, settings)
-
-    log.info('Demand: aggregation')
-    final_heat = demand.combine(spatial_space, spatial_water)
-    return Demand(spatial_space, spatial_water, final_heat)
-
-
-# ---------------------------------------------------------------------------------- COP
-
-def compute_spatial_cop(cfg, pre):
-    """Spatial hourly COP for all source/sink combinations."""
-    params = cfg.model
-    log.info('COP: source and sink temperatures, COP curves')
+    # COP
     source_temperature = cop.source_temperature(pre.temperature,
                                                 source_temperature_difference=params.source_temperature_difference,
                                                 groundwater_temperature=params.groundwater_temperature)
     sink_temperature = cop.sink_temperature(pre.temperature, sink_curves=params.sink_curves)
-    cop_parameters = read.cop_parameters(str(cfg.paths.input))
-    return cop.spatial_cop(source_temperature, sink_temperature, cop_parameters,
-                           min_temperature_difference=params.cop_min_temperature_difference)
+    cop_parameters = read.cop_parameters(input_path)
+    spatial_cop = cop.spatial_cop(source_temperature, sink_temperature, cop_parameters,
+                                  min_temperature_difference=params.cop_min_temperature_difference)
+
+    return CountryResult(spatial_space, spatial_water, spatial_cop)
 
 
-def run_cop(cfg, pre, dem, resume=False):
-    """COP time series, aggregated with the spatial heat demand as weights."""
+@deterministic
+def run_countries(cfg, pre, resume=False):
+    """Heat demand and COP, computed country by country to limit memory use.
+
+    Only the national (aggregated) results of each country are kept and cached; the spatial
+    results are discarded after each country. The final steps (combining space and water heating,
+    filling hours missing because of different local times, COP correction) run on the national
+    results of all countries together, exactly as when all countries were processed at once.
+    """
     cache = _cache(cfg)
-    settings = cfg.cache_settings('cop')
-    name = 'spatial_cop_' + _years_tag(cfg)
+    annual = statistics.load(cfg.statistics.source, cfg.statistics.path)
+    check_statistics(cfg, annual)
 
-    spatial_cop = cache.load(name, settings) if resume else None
-    if spatial_cop is None:
-        spatial_cop = compute_spatial_cop(cfg, pre)
-        cache.save(name, spatial_cop, settings)
+    space, water, cop_ratio = [], [], []
+    for i, country in enumerate(cfg.countries, start=1):
+        name = 'national_{}_{}'.format(country, _years_tag(cfg))
+        settings = cfg.cache_settings('country', country=country)
 
-    log.info('COP: aggregation and correction')
-    return cop.finishing(spatial_cop, dem.spatial_space, dem.spatial_water,
-                         correction=cfg.model.cop_correction)
+        national = cache.load(name, settings) if resume else None
+        if national is None:
+            log.info('Demand and COP: %s (%d/%d)', country, i, len(cfg.countries))
+            result = compute_country(cfg, pre, country, annual)
+            national = {
+                'space': demand.aggregate(result.spatial_space),
+                'water': demand.aggregate(result.spatial_water),
+                'cop': cop.aggregate(result.spatial_cop, result.spatial_space, result.spatial_water),
+            }
+            del result
+            cache.save(name, national, settings)
+
+        space.append(national['space'])
+        water.append(national['water'])
+        cop_ratio.append(national['cop'])
+
+    log.info('Combining national results')
+    final_heat = demand.combine_aggregated(pd.concat(space, axis=1), pd.concat(water, axis=1))
+    final_cop = cop.finish(pd.concat(cop_ratio, axis=1), correction=cfg.model.cop_correction)
+    return Results(final_heat, final_cop)
 
 
 # ------------------------------------------------------------------------------ writing
 
+@deterministic
 def run_writing(cfg, final_heat, final_cop):
     """Write data in all shapes, metadata, optional input copy and checksums."""
     output_path = str(cfg.output_path)
@@ -216,8 +278,8 @@ def run_writing(cfg, final_heat, final_cop):
 
 def run(cfg, resume=False):
     """Run the complete pipeline (without download)."""
-    pre = run_preprocessing(cfg)
-    dem = run_demand(cfg, pre, resume=resume)
-    final_cop = run_cop(cfg, pre, dem, resume=resume)
-    run_writing(cfg, dem.final_heat, final_cop)
+    with deterministic():
+        pre = run_preprocessing(cfg)
+        results = run_countries(cfg, pre, resume=resume)
+        run_writing(cfg, results.final_heat, results.final_cop)
     log.info('Done: %s', cfg.output_path)

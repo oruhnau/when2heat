@@ -6,8 +6,8 @@ countries, years or model parameters never silently reuses stale results. Code c
 part of the fingerprint: after changing computation code, run without --resume.
 
 Pickles are tied to the pandas version that wrote them; entries from another pandas major.minor
-version are recomputed. The format will be revisited when the
-data structures change (refactoring plan, Phase 3/4).
+version are recomputed. Since Phase 4 only small national results are cached per country, so the
+format is not performance critical.
 """
 
 import hashlib

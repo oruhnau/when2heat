@@ -71,6 +71,15 @@ def spatial_cop(source, sink, cop_parameters, min_temperature_difference=15):
 
 
 def finishing(cop, demand_space, demand_water, correction=.85):
+    """Aggregate spatial COP with the spatial heat demand as weights and finish (all countries at once)."""
+    return finish(aggregate(cop, demand_space, demand_water), correction=correction)
+
+
+def aggregate(cop, demand_space, demand_water):
+    """National COP (heat / electricity) per source, sink and country, weighted with spatial demand.
+
+    Works per country or for several countries at once (results are identical per country).
+    """
 
     # Localize Timestamps (including daylight saving time correction) and convert to UTC
     countries = cop.columns.get_level_values('country').unique()
@@ -117,7 +126,18 @@ def finishing(cop, demand_space, demand_water, correction=.85):
         ) for source in sources],
         keys=sources, axis=1, names=['source', 'sink', 'country']
     )
-    cop = heat / power
+    return heat / power
+
+
+def finish(cop, correction=.85):
+    """Correction, rounding, filling and renaming of national COP (all countries at once).
+
+    cop: results of ``aggregate`` for all countries, concatenated along the columns.
+    """
+    # Same column order and sorted levels as aggregating all countries at once
+    # (the renaming below replaces level values by position)
+    cop = cop.sort_index(axis=1)
+    cop.columns = pd.MultiIndex.from_tuples(cop.columns, names=['source', 'sink', 'country'])
 
     # Correction and round
     cop = (cop * correction).round(2)
