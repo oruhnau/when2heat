@@ -15,8 +15,7 @@ conda activate when2heat
 pip install -e . --no-deps
 ```
 
-In VS Code, select the `when2heat` environment as Python interpreter (bottom right, or
-"Python: Select Interpreter") and as kernel for the notebook (top right of the notebook).
+In VS Code, select the `when2heat` environment as Python interpreter and as kernel for the notebook.
 
 **Input data:**
 
@@ -40,8 +39,7 @@ There are three equivalent ways to run When2Heat:
 
 1. **Notebook:** open the [processing notebook](processing.ipynb) and run the cells from top to bottom.
    Intermediate results can be inspected after each step.
-2. **Script:** choose the steps at the top of [run_when2heat.py](run_when2heat.py) and run the file
-   (in VS Code: the ▶ "Run Python File" button).
+2. **Script:** choose the steps at the top of [run_when2heat.py](run_when2heat.py) and run the file.
 3. **Command line:**
    ```
    python -m when2heat download --config config.yaml   # ERA5 weather and population data
