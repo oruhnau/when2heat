@@ -50,6 +50,57 @@ There are three equivalent ways to run When2Heat:
 From Python, the same steps are available as `when2heat.download()`, `when2heat.prepare_statistics()`
 and `when2heat.run()`.
 
+## Configuration
+
+All three ways of running When2Heat read their settings from a YAML file, by default [config.yaml](config.yaml).
+Relative paths in the file are resolved against the folder of the config file. To keep several setups
+(e.g. a quick test run next to a full run), copy the file and pass the copy with `--config <file>`
+or set `CONFIG_FILE` in [run_when2heat.py](run_when2heat.py); [configs/](configs/) contains examples.
+
+| Key | Meaning |
+|---|---|
+| `version`, `changes` | Version label and change note written to the metadata; results go to `<output>/<version>/` |
+| `countries` | `all` or a list of ISO-2 codes, e.g. `[DE, AT]` |
+| `years.start`, `years.end` | First and last year of the time series |
+| `paths.input`, `paths.interim`, `paths.output` | Folders for input data, cached intermediate results and results |
+| `model` | Method parameters (see below) |
+| `statistics.source`, `statistics.path` | Source of the annual statistics used for scaling (currently `jrc_idees_2015`) and folder of the CSV files created by `prepare-statistics` |
+| `download.area` | ERA5 bounding box `[north, west, south, east]` |
+| `download.wind_years` | Years over which the average wind speed is computed |
+| `output.copy_input_data` | Copy `input/` to `<output>/<version>/original_data` (large) |
+| `output.checksums_to_repo_root` | Also write `checksums.txt` to the repository root, as the original notebook did |
+| `output.cache` | Save population mapping and national results to `interim/` |
+| `output.plot` | Show inspection plots during preprocessing (notebook) |
+
+**Model parameters.** The values in `config.yaml` are the defaults and reproduce the published method
+([Data Descriptor](https://doi.org/10.1038/s41597-019-0199-y)); keys left out of the file use these defaults.
+Changing them changes the results.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `population_cell_size` | 0.75 | Size (degrees) of the cell around each weather point to which population is assigned |
+| `reference_temperature_days` | 4 | Days in the reference temperature (current day and the preceding days) |
+| `reference_temperature_decay` | 0.5 | Weight of day *i* in the reference temperature: `decay ** i` |
+| `wind_threshold` | 4.4 | Wind speed (m/s) above which a location counts as windy (BGW/BDEW profiles) |
+| `residential_split` | SFH 0.7, MFH 0.3 | Split of residential statistics between single- and multi-family houses |
+| `countries_without_statistics` | CH, NO | Countries without annual statistics: only normalised profiles (MW/TWh) are computed |
+| `source_temperature_difference` | 5 | Difference (K) subtracted from ground and groundwater temperature |
+| `groundwater_temperature` | 10 | Groundwater temperature (°C) |
+| `sink_curves` | see file | Heat sink temperature as `intercept + slope * air temperature` for radiator, floor and water heating |
+| `cop_min_temperature_difference` | 15 | Lower bound (K) of the temperature difference in the COP curves |
+| `cop_correction` | 0.85 | Correction factor applied to the aggregated COP |
+
+**Command-line overrides.** `--countries` and `--years` overwrite the values from the file for one run
+(`--years` takes one year or a start and an end year), e.g.
+`python -m when2heat run --config config.yaml --countries DE AT --years 2010 2012`.
+
+**Checks.** The file is validated when it is loaded: misspelled or unknown keys, unknown countries and
+inconsistent values (e.g. `years.start` after `years.end`) stop the run with an error message. Write Norway
+as `'NO'` in quotes, because YAML reads an unquoted `NO` as `false`.
+
+When `--resume` (or `RESUME = True`) is used, cached results are only reused if the relevant settings are
+unchanged.
+
 ## Development
 
 ```
