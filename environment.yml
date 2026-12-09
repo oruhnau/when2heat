@@ -1,16 +1,26 @@
+# When2Heat environment
+#   conda env create -f environment.yml
+#   conda activate when2heat
+#   pip install -e . --no-deps
 name: when2heat
 channels:
   - defaults
   - conda-forge
 dependencies:
-  - geopandas=0.9
-  - jupyter=1.0
-  - netcdf4=1.5
-  - pandas=1.3
-  - pip
-  - python=3.7
+  - python=3.12
+  - pandas=2.2
+  - numpy
+  - geopandas>=1.0
+  - shapely>=2.0
+  - pyproj
+  - xarray
+  - h5netcdf          # NetCDF4 reader that also works with non-ASCII paths (file objects)
   - pyyaml
+  - openpyxl
+  - matplotlib
+  - ipykernel         # run processing.ipynb in VS Code or Jupyter
+  - pytest
+  - pip
   - pip:
-    - openpyxl
-    - cdsapi==0.5.1
-
+    - cdsapi>=0.7     # new Copernicus CDS API (since Sept 2024)
+    - ruff            # linter (development)

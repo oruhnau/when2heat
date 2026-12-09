@@ -1,18 +1,23 @@
+"""Heat demand: reference temperature, BGW/BDEW daily and hourly profiles, scaling, aggregation."""
+
+import logging
 
 import numpy as np
 import pandas as pd
 
-from scripts.misc import localize, upsample_df, group_df_by_multiple_column_levels
+from when2heat.core.misc import group_df_by_multiple_column_levels, localize, upsample_df
+
+log = logging.getLogger(__name__)
 
 
-def reference_temperature(temperature):
+def reference_temperature(temperature, days=4, decay=.5):
 
     # Daily average
     daily_average = temperature.groupby(pd.Grouper(freq='D')).mean().copy()
 
-    # Weighted mean
-    return sum([.5 ** i * daily_average.shift(i).fillna(method='bfill') for i in range(4)]) / \
-           sum([.5 ** i for i in range(4)])
+    # Weighted mean of the actual and the (days - 1) preceding days with weights decay ** i
+    return sum([decay ** i * daily_average.shift(i).bfill() for i in range(days)]) / \
+           sum([decay ** i for i in range(days)])
 
 
 def adjust_temperature(temperature, heating_thresholds):
@@ -29,12 +34,13 @@ def adjust_temperature(temperature, heating_thresholds):
     return adjusted
 
 
-def daily_heat(temperature, wind, all_parameters):
+def daily_heat(temperature, wind, all_parameters, wind_threshold=4.4):
 
     # BDEW et al. 2015 describes the function for the daily heat demand
     # This is implemented in the following and passed to the general daily function
 
     def heat_function(t, parameters):
+        # t: DataFrame of daily temperatures (all locations at once)
 
         celsius = t - 273.15  # The temperature input is in Kelvin
 
@@ -42,16 +48,16 @@ def daily_heat(temperature, wind, all_parameters):
                 1 + (parameters['B'] / (celsius - 40)) ** parameters['C']
         ) + parameters['D']
 
-        linear = pd.DataFrame(
-            [parameters['m_{}'.format(i)] * celsius + parameters['b_{}'.format(i)] for i in ['s', 'w']]
-        ).max()
+        # Maximum of the two linear terms (NaN-ignoring, like DataFrame.max)
+        linear = np.fmax(*[parameters['m_{}'.format(i)] * celsius + parameters['b_{}'.format(i)]
+                           for i in ['s', 'w']])
 
         return sigmoid + linear
 
-    return daily(temperature, wind, all_parameters, heat_function)
+    return daily(temperature, wind, all_parameters, heat_function, wind_threshold)
 
 
-def daily_water(temperature, wind, all_parameters):
+def daily_water(temperature, wind, all_parameters, wind_threshold=4.4):
 
     # A function for the daily water heating demand is derived from BDEW et al. 2015
     # This is implemented in the following and passed to the general daily function
@@ -61,26 +67,27 @@ def daily_water(temperature, wind, all_parameters):
         celsius = t - 273.15  # The temperature input is in Kelvin
 
         # Below 15 °C, the water heating demand is not defined and assumed to stay constant
-        celsius.clip(15, inplace=True)
+        celsius = celsius.clip(lower=15)
 
         return parameters['m_w'] * celsius + parameters['b_w'] + parameters['D']
 
-    return daily(temperature, wind, all_parameters, water_function)
+    return daily(temperature, wind, all_parameters, water_function, wind_threshold)
 
 
-def daily(temperature, wind, all_parameters, func):
+def daily(temperature, wind, all_parameters, func, wind_threshold=4.4):
 
-    # All locations are separated by the average wind speed with the threshold 4.4 m/s
+    # All locations are separated by the average wind speed (BGW/BDEW threshold: 4.4 m/s)
     windy_locations = {
-        'normal': wind[wind <= 4.4].index,
-        'windy': wind[wind > 4.4].index
+        'normal': wind[wind <= wind_threshold].index,
+        'windy': wind[wind > wind_threshold].index
     }
 
     buildings = ['SFH', 'MFH', 'COM']
 
+    # func is evaluated on all locations of a wind class at once (element-wise operations)
     return pd.concat(
         [pd.concat(
-            [temperature[locations].apply(func, parameters=all_parameters[(building, windiness)])
+            [func(temperature[locations], all_parameters[(building, windiness)])
              for windiness, locations in windy_locations.items()],
             axis=1
         ) for building in buildings],
@@ -96,7 +103,7 @@ def hourly_heat(daily_df, temperature, parameters):
     classes = upsample_df(
         (np.ceil(((temperature - 273.15) / 5).astype('float64')) * 5).clip(lower=-15, upper=30),
         '60min'
-    ).astype(int).astype(str)
+    ).astype(int)
 
     return hourly(daily_df, classes, parameters)
 
@@ -109,30 +116,35 @@ def hourly_water(daily_df, temperature, parameters):
     classes = upsample_df(
         pd.DataFrame(30, index=temperature.index, columns=temperature.columns),
         '60min'
-    ).astype(int).astype(str)
+    ).astype(int)
 
     return hourly(daily_df, classes, parameters)
 
 
+def hourly_factors(table, classes, building):
+    """Hourly factors from BGW 2006 by time of day (and weekday for COM) and temperature class.
+
+    table: factors with times ('HH:MM', or (weekday, 'HH:MM') for COM) as index and temperature
+    classes ('-15' ... '30') as columns. classes: integer temperature classes, hourly index.
+    """
+    # Rows: time of day; for commercial buildings additionally the weekday (0 = Sunday)
+    times = classes.index.strftime('%H:%M')
+    if building == 'COM':
+        times = list(zip(classes.index.strftime('%w').astype(int), times, strict=True))
+    rows = table.index.get_indexer(times)
+
+    # Columns: temperature class, mapped via the few distinct class values
+    class_values, codes = np.unique(classes.to_numpy(), return_inverse=True)
+    class_columns = table.columns.get_indexer([str(c) for c in class_values])
+
+    if (rows < 0).any() or (class_columns < 0).any():
+        raise KeyError('Hourly factor lookup for {}: unknown time or temperature class'.format(building))
+
+    columns = class_columns[codes.reshape(classes.shape)]
+    return pd.DataFrame(table.to_numpy()[rows[:, None], columns], index=classes.index, columns=classes.columns)
+
+
 def hourly(daily_df, classes, parameters):
-
-    def hourly_factors(building, country_classes):
-
-        # This function selects hourly factors from BGW 2006 by time and temperature class
-        slp = pd.DataFrame(index=country_classes.index, columns=country_classes.columns)
-
-        # Time includes the hour of the day
-        times = country_classes.index.map(lambda x: x.strftime('%H:%M'))
-
-        # For commercial buildings, time additionally includes the weekday
-        if building == 'COM':
-            weekdays = country_classes.index.map(lambda x: int(x.strftime('%w')))
-            times = list(zip(weekdays, times))
-
-        for column in country_classes.columns:
-            slp[column] = parameters[building].lookup(times, country_classes.loc[:, column])
-
-        return slp
 
     country_results = {}
     # Upsample daily_df to 60 minutes
@@ -141,11 +153,10 @@ def hourly(daily_df, classes, parameters):
     countries = daily_df.columns.get_level_values('country').unique()
     buildings = daily_df.columns.get_level_values('building').unique()
 
-        
     for country in countries:
-        print(country)
+        log.debug('Hourly factors: %s', country)
         country_results[country] = pd.concat(
-            [upsampled[building][country] * hourly_factors(building, classes[country])
+            [upsampled[building][country] * hourly_factors(parameters[building], classes[country], building)
                 for building in buildings],
             keys=buildings, names=['building', 'latitude', 'longitude'], axis=1
         )
@@ -157,13 +168,17 @@ def hourly(daily_df, classes, parameters):
     return results
 
 
-def finishing(df, mapped_population, building_database):
+def finishing(df, mapped_population, building_database, residential_split=None,
+              countries_without_statistics=('CH', 'NO')):
 
-    # Single- and multi-family houses are aggregated assuming a ratio of 70:30
+    # Residential demand is split into single- and multi-family houses (default ratio 70:30)
     # Transforming to heat demand assuming an average conversion efficiency of 0.9
+    # (note: this efficiency is not applied in the code, see bug log #1)
+    if residential_split is None:
+        residential_split = {'SFH': .7, 'MFH': .3}
     building_database = {
-        'SFH': .7 * building_database['Residential'],
-        'MFH': .3 * building_database['Residential'],
+        'SFH': residential_split['SFH'] * building_database['Residential'],
+        'MFH': residential_split['MFH'] * building_database['Residential'],
         'COM': building_database['Tertiary']
     }
 
@@ -186,7 +201,7 @@ def finishing(df, mapped_population, building_database):
             normalized.append(df_cb.multiply(factor))
 
             # Scaling to building database
-            if country not in ['CH', 'NO']:
+            if country not in countries_without_statistics:
                 database_years = building_data.columns
                 factors = pd.Series([
                     building_data.loc[country, str(year)] * 1000000 / df_cb.loc[df_cb.index.year == year, ].sum().sum()
@@ -198,7 +213,7 @@ def finishing(df, mapped_population, building_database):
                 ))
 
 
-        if country not in ['CH', 'NO']:
+        if country not in countries_without_statistics:
             country_results = pd.concat(
                 [pd.concat(x, axis=1, keys=building_database.keys()) for x in [normalized, absolute]],
                 axis=1, keys=['MW/TWh', 'MW']
@@ -216,11 +231,28 @@ def finishing(df, mapped_population, building_database):
                      names=['country', 'unit', 'building_type', 'latitude', 'longitude'])
 
 
-def combine(space, water):
+def aggregate(spatial):
+    """Spatial aggregation: sum over grid points per country, unit and building type.
 
-    # Spatial aggregation
-    space = group_df_by_multiple_column_levels(space, ['country', 'unit', 'building_type'])
-    water = group_df_by_multiple_column_levels(water, ['country', 'unit', 'building_type'])
+    Works per country or for several countries at once (results are identical per country).
+    """
+    return group_df_by_multiple_column_levels(spatial, ['country', 'unit', 'building_type'])
+
+
+def combine(space, water):
+    """Aggregate spatial space and water heating demand and combine them (all countries at once)."""
+    return combine_aggregated(aggregate(space), aggregate(water))
+
+
+def combine_aggregated(space, water):
+    """Combine country-aggregated space and water heating demand into the output format.
+
+    space, water: results of ``aggregate`` for all countries, concatenated along the columns.
+    This step must see all countries together: filling the hours at the start and end that are
+    missing because of different local times depends on all countries (see dropna below).
+    """
+    # Same column order as aggregating all countries at once
+    space, water = space.sort_index(axis=1), water.sort_index(axis=1)
 
     # Merge space and water
     df = pd.concat([space, water], axis=1, keys=['space', 'water'],
@@ -228,25 +260,27 @@ def combine(space, water):
 
     # Aggregation of building types for absolute values
     dfx = df.loc[:, df.columns.get_level_values('unit') == 'MW']
-    dfx = dfx.groupby(dfx.columns.droplevel('building_type'), axis=1).sum()
+    dfx = dfx.T.groupby(dfx.columns.droplevel('building_type')).sum().T
     dfx.columns = pd.MultiIndex.from_tuples(dfx.columns)
     dfx = pd.concat([dfx['space'], dfx['water'], dfx['space'] + dfx['water']], axis=1,
                     keys=['space', 'water', 'total'], names=['attribute', 'country', 'unit'])
 
     # Rename columns
+    # (level names must match dfx: pandas >= 2 drops differing names when concatenating)
     df.columns = pd.MultiIndex.from_tuples(
         [('_'.join([level for level in [col_name[0], col_name[3]]]), col_name[1], col_name[2])
-         for col_name in df.columns.values]
+         for col_name in df.columns.values],
+        names=['attribute', 'country', 'unit']
     )
 
     # Combine building-specific and aggregated time series, round, restore nan
     df = pd.concat([dfx, df], axis=1).round()
-    df.replace(0, float('nan'), inplace=True)
+    df = df.replace(0, float('nan'))
 
     # Fill NA at the end and the beginning of the dataset arising from different local times
     df_short = df.loc[:, df.columns.get_level_values('unit') == 'MW'].copy().dropna(how='all')
-    df = df.fillna(method='bfill').fillna(method='ffill')
-    df[df_short.columns] = df_short.fillna(method='bfill').fillna(method='ffill')
+    df = df.bfill().ffill()
+    df[df_short.columns] = df_short.bfill().ffill()
 
     # Swap MultiIndex
     df = pd.concat([

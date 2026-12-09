@@ -1,9 +1,13 @@
 
-import json
-import yaml
-import os
 import hashlib
+import json
+import logging
+import os
 import shutil
+
+import yaml
+
+log = logging.getLogger(__name__)
 
 
 # First YAML are defined, which are then parsed and stitched together in the function below
@@ -235,14 +239,19 @@ def make_json(shaped_dfs, version, changes, year_start, year_end, output_path):
     )
 
     # List of resources (files included in the datapackage)
-    metadata['resources'] = [
-        get_resource(excel_resource, os.path.join(output_path, 'when2heat.xlsx')),
-        get_resource(csv_resource, os.path.join(output_path, 'when2heat.csv'))
-    ]
+    # The Excel file is converted manually from when2heat.xlsx.csv (see write.to_csv) and may not exist yet
+    csv = get_resource(csv_resource, os.path.join(output_path, 'when2heat.csv'))
+    excel_path = os.path.join(output_path, 'when2heat.xlsx')
+    if os.path.isfile(excel_path):
+        metadata['resources'] = [get_resource(excel_resource, excel_path), csv]
+    else:
+        log.warning('%s not found: Excel resource omitted from datapackage.json. Convert '
+                    'when2heat.xlsx.csv manually and rerun make_json to include it.', excel_path)
+        metadata['resources'] = [csv]
 
     # List of fields
     for column in shaped_dfs['multiindex'].columns:
-        metadata['resources'][1]['schema']['fields'].append(get_field(column))
+        csv['schema']['fields'].append(get_field(column))
 
     # Write the metadata to disk
     with open(os.path.join(output_path, 'datapackage.json'), 'w') as f:
@@ -282,19 +291,20 @@ def get_field(column):
     )
 
 
-def checksums(output_path, home_path):
+def checksums(output_path, copy_to=None):
 
-    os.chdir(output_path)
     files = os.listdir(output_path)
+    checksum_file = os.path.join(output_path, 'checksums.txt')
 
     # Create checksums.txt in the output directory
-    with open('checksums.txt', 'w') as f:
+    with open(checksum_file, 'w') as f:
         for file_name in files:
             if file_name.split('.')[-1] in ['csv', 'sqlite', 'xlsx']:
-                with open(file_name, 'rb') as fx:
+                with open(os.path.join(output_path, file_name), 'rb') as fx:
                     file_hash = hashlib.md5(fx.read()).hexdigest()
                 f.write('{},{}\n'.format(file_name, file_hash))
 
-    # Copy the file to root directory from where it will be pushed to GitHub,
+    # Optionally copy the file to the repository root from where it was pushed to GitHub,
     # leaving a copy in the version directory for reference
-    shutil.copyfile('checksums.txt', os.path.join(home_path, 'checksums.txt'))
+    if copy_to is not None:
+        shutil.copyfile(checksum_file, os.path.join(copy_to, 'checksums.txt'))

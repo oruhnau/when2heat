@@ -1,0 +1,25 @@
+# Multi-country regression run (current environment, exact comparison).
+# DE: normal case; LU: manual population (single grid point); CH: no annual statistics (profiles only).
+# LU is treated as a country without statistics here because input/JRC_IDEES only contains DE.
+# Exact reference: baseline/phase4_DE-LU-CH_2008 (Phase 4). Older: phase3_DE-LU-CH_2008 (compare with --mode cross-env).
+#   python -m when2heat run --config configs/regression_DE-LU-CH_2008.yaml
+#   python tools/compare_baseline.py regression_multi/output/2022-02-22 baseline/phase4_DE-LU-CH_2008/output
+
+version: '2022-02-22'
+changes: 'Update and extension'
+countries: [DE, LU, CH]
+years: {start: 2008, end: 2008}
+
+model:
+  countries_without_statistics: [CH, 'NO', LU]
+
+paths:
+  input: ../input
+  interim: ../regression_multi/interim
+  output: ../regression_multi/output
+
+output:
+  copy_input_data: false
+  checksums_to_repo_root: false
+  cache: true
+  plot: false

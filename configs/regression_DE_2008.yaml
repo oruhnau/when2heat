@@ -1,0 +1,21 @@
+# Regression run against the frozen Phase 0 baseline (baseline/DE_2008, see its MANIFEST.yml).
+# Uses its own interim/output directories, so it neither reuses nor overwrites normal runs.
+#   python -m when2heat run --config configs/regression_DE_2008.yaml
+#   python tools/compare_baseline.py regression/output/2022-02-22 baseline/DE_2008/output \n#       --interim regression/interim baseline/DE_2008/interim --mode cross-env
+# (--mode cross-env since Phase 3: pandas 2 sums float32 slightly differently, see the tool's docstring)
+
+version: '2022-02-22'
+changes: 'Update and extension'
+countries: [DE]
+years: {start: 2008, end: 2008}
+
+paths:
+  input: ../input
+  interim: ../regression/interim
+  output: ../regression/output
+
+output:
+  copy_input_data: false
+  checksums_to_repo_root: false
+  cache: true
+  plot: false
