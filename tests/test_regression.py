@@ -51,16 +51,18 @@ def _reference(name):
     return path
 
 
-def test_current_code_reproduces_fix8_reference_exactly(tmp_path):
-    """Exact reference after the time zone fix (bug #8); predecessor: phase4_DE-LU-CH_2008."""
-    reference = _reference('fix8_DE-LU-CH_2008')
+def test_current_code_reproduces_norm2011_reference_exactly(tmp_path):
+    """Exact reference after normalising MW/TWh profiles to the reference year 2011;
+    predecessors: fix8_DE-LU-CH_2008 (time zone fix, bug #8), phase4_DE-LU-CH_2008."""
+    reference = _reference('norm2011_DE-LU-CH_2008')
     output = _run('regression_DE-LU-CH_2008.yaml', tmp_path)
 
     assert _compare_module().compare_outputs(str(output), str(reference), mode='exact')
 
 
 @pytest.mark.xfail(reason='Bug #8 fixed: weather is no longer shifted by the UTC offset, so demand (daily means '
-                          'over local days) and COP (UTC hour of the measurement) differ from the original code',
+                          'over local days) and COP (UTC hour of the measurement) differ from the original code; '
+                          'MW/TWh profiles are normalised to the reference year 2011 instead of the run years',
                    strict=True)
 def test_current_code_agrees_with_original_code(tmp_path):
     """Original code (Phase 0, legacy environment) within the cross-environment tolerances."""
