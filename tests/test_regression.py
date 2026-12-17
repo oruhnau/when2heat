@@ -50,13 +50,17 @@ def _reference(name):
     return path
 
 
-def test_current_code_reproduces_phase4_reference_exactly(tmp_path):
-    reference = _reference('phase4_DE-LU-CH_2008')
+def test_current_code_reproduces_fix8_reference_exactly(tmp_path):
+    """Exact reference after the time zone fix (bug #8); predecessor: phase4_DE-LU-CH_2008."""
+    reference = _reference('fix8_DE-LU-CH_2008')
     output = _run('regression_DE-LU-CH_2008.yaml', tmp_path)
 
     assert _compare_module().compare_outputs(str(output), str(reference), mode='exact')
 
 
+@pytest.mark.xfail(reason='Bug #8 fixed: weather is no longer shifted by the UTC offset, so demand (daily means '
+                          'over local days) and COP (UTC hour of the measurement) differ from the original code',
+                   strict=True)
 def test_current_code_agrees_with_original_code(tmp_path):
     """Original code (Phase 0, legacy environment) within the cross-environment tolerances."""
     reference = _reference('DE_2008')

@@ -5,12 +5,17 @@ import logging
 import numpy as np
 import pandas as pd
 
-from when2heat.core.misc import group_df_by_multiple_column_levels, localize, upsample_df
+from when2heat.core.misc import TIMEZONES, group_df_by_multiple_column_levels, upsample_df
 
 log = logging.getLogger(__name__)
 
 
 def reference_temperature(temperature, days=4, decay=.5):
+    """Weighted mean of the daily temperature of the current and the preceding days.
+
+    temperature: hourly, with the index in local time (``misc.to_local_time``), so that days are local
+    days (23 or 25 hours at daylight saving time changes) as in the BGW/BDEW profiles.
+    """
 
     # Daily average
     daily_average = temperature.groupby(pd.Grouper(freq='D')).mean().copy()
@@ -170,6 +175,11 @@ def hourly(daily_df, classes, parameters):
 
 def finishing(df, mapped_population, building_database, residential_split=None,
               countries_without_statistics=('CH', 'NO')):
+    """Population weighting, normalisation and scaling; returns the spatial demand on a UTC index.
+
+    df: hourly demand with its index in the local time of the countries in ``mapped_population``
+    (as computed from temperatures converted with ``misc.to_local_time``). Annual sums refer to local years.
+    """
 
     # Residential demand is split into single- and multi-family houses (default ratio 70:30)
     # Transforming to heat demand assuming an average conversion efficiency of 0.9
@@ -185,8 +195,11 @@ def finishing(df, mapped_population, building_database, residential_split=None,
     results = []
     for country, population in mapped_population.items():
 
-        # Localize Timestamps (including daylight saving time correction)
-        df_country = localize(df[country], country)
+        # The demand profiles refer to local time (see bug log #8)
+        if str(df.index.tz) != TIMEZONES[country]:
+            raise ValueError('Hourly demand of {} must be in local time {}, got time zone {}'.format(
+                country, TIMEZONES[country], df.index.tz))
+        df_country = df[country]
 
         normalized = []
         absolute = []

@@ -6,6 +6,7 @@ import pytest
 from conftest import grid_columns, hourly_frame
 
 from when2heat.core import demand
+from when2heat.core.misc import TIMEZONES, to_local_time
 from when2heat.io import read
 
 DE_POINTS = [('DE', 50., 8.), ('DE', 51., 9.)]
@@ -44,6 +45,19 @@ def test_reference_temperature_weights_preceding_days():
     # Day 5: (1 * 8 + 0.5 * 0 + 0.25 * 0 + 0.125 * 0) / (1 + 0.5 + 0.25 + 0.125)
     assert reference.iloc[-1] == pytest.approx(8 / 1.875)
     assert (reference.iloc[:4] == 0).all()
+
+
+def test_reference_temperature_averages_local_days():
+    # Bug #8: the local day 2 Jan 2008 (CET) runs from 1 Jan 23:00 UTC to 2 Jan 22:59 UTC
+    utc = pd.date_range('2008-01-01', '2008-01-03 23:00', freq='h', tz='UTC')
+    in_local_day = ((utc >= pd.Timestamp('2008-01-01 23:00', tz='UTC'))
+                    & (utc < pd.Timestamp('2008-01-02 23:00', tz='UTC')))
+    temperature = pd.DataFrame({('DE', 50., 8.): np.where(in_local_day, 1., 0.)}, index=utc)
+
+    reference = demand.reference_temperature(to_local_time(temperature, 'DE'), days=1).iloc[:, 0]
+
+    assert reference.loc[pd.Timestamp('2008-01-02', tz='Europe/Berlin')] == pytest.approx(1.)
+    assert reference.loc[pd.Timestamp('2008-01-03', tz='Europe/Berlin')] == pytest.approx(0.)
 
 
 def test_adjust_temperature_shifts_by_heating_threshold_difference_to_germany():
@@ -137,6 +151,19 @@ def test_hourly_factors_for_commercial_buildings_depend_on_weekday(hourly_parame
     assert factors['a'].tolist() == [table.loc[(0, '12:00'), '0'], table.loc[(1, '12:00'), '0']]
 
 
+def test_hourly_factors_use_local_clock_time_and_weekday(hourly_parameters):
+    # BGW/BDEW profiles refer to local time: 2008-07-15 05:00 UTC is 07:00 CEST;
+    # 2008-01-06 23:00 UTC (Sunday) is already Monday 00:00 CET
+    index = pd.DatetimeIndex(['2008-07-15 05:00', '2008-01-06 23:00'], tz='UTC').tz_convert('Europe/Berlin')
+    classes = pd.DataFrame({'a': [0, 0]}, index=index)
+
+    sfh = demand.hourly_factors(hourly_parameters['SFH'], classes, 'SFH')
+    com = demand.hourly_factors(hourly_parameters['COM'], classes, 'COM')
+
+    assert sfh['a'].tolist() == [hourly_parameters['SFH'].loc['07:00', '0'], hourly_parameters['SFH'].loc['00:00', '0']]
+    assert com['a'].iloc[1] == hourly_parameters['COM'].loc[(1, '00:00'), '0']
+
+
 def test_hourly_factors_reject_unknown_temperature_class(hourly_parameters):
     classes = pd.DataFrame({'a': [7]}, index=pd.DatetimeIndex(['2008-01-07 00:00']))
     with pytest.raises(KeyError):
@@ -146,10 +173,12 @@ def test_hourly_factors_reject_unknown_temperature_class(hourly_parameters):
 # ------------------------------------------------------------------- weighting and scaling
 
 def _hourly_demand(points, seed=1):
+    """Hourly demand of one country over its local year (index in local time, as from demand.hourly)."""
+    (country,) = {c for c, _, _ in points}
     columns = pd.MultiIndex.from_tuples(
         [(c, b, lat, lon) for c, lat, lon in points for b in ['SFH', 'MFH', 'COM']],
         names=['country', 'building', 'latitude', 'longitude'])
-    return hourly_frame(columns, seed=seed, low=0., high=1.)
+    return hourly_frame(columns, seed=seed, low=0., high=1., tz=TIMEZONES[country])
 
 
 def _population(points, values):
@@ -178,6 +207,19 @@ def test_finishing_normalises_to_1_twh_and_scales_to_statistics():
     assert national[('DE', 'MW', 'MFH')].sum() == pytest.approx(.3 * 100e6, rel=1e-5)
     assert national[('DE', 'MW', 'COM')].sum() == pytest.approx(40e6, rel=1e-5)
     assert str(spatial.index.tz) == 'UTC'
+    # Local year 2008 in UTC
+    assert spatial.index[0] == pd.Timestamp('2007-12-31 23:00', tz='UTC')
+    assert spatial.index[-1] == pd.Timestamp('2008-12-31 22:00', tz='UTC')
+
+
+@pytest.mark.parametrize('tz', [None, 'UTC', 'Europe/London'])
+def test_finishing_requires_index_in_local_time_of_the_country(tz):
+    hourly = _hourly_demand(DE_POINTS)
+    hourly.index = pd.date_range('2008-01-01', periods=len(hourly), freq='h', tz=tz)
+    population = _population(DE_POINTS, {'DE': [1000., 3000.]})
+
+    with pytest.raises(ValueError, match='Europe/Berlin'):
+        demand.finishing(hourly, population, _statistics({'DE': (100., 40.)}))
 
 
 def test_finishing_without_statistics_gives_profiles_only():
@@ -208,16 +250,20 @@ def test_combine_country_wise_equals_all_countries_at_once():
     points = DE_POINTS + GB_POINTS
     population = _population(points, {'DE': [1000., 3000.], 'GB': [500.]})
     statistics = _statistics({'DE': (100., 40.), 'GB': (80., 30.)})
-    hourly_space, hourly_water = _hourly_demand(points, seed=1), _hourly_demand(points, seed=2)
+    # Hourly demand is in local time, so each country has its own frame
+    hourly = {c: (_hourly_demand([p for p in points if p[0] == c], seed=1),
+                  _hourly_demand([p for p in points if p[0] == c], seed=2)) for c in ['DE', 'GB']}
 
-    all_at_once = demand.combine(demand.finishing(hourly_space, population, statistics),
-                                 demand.finishing(hourly_water, population, statistics))
+    def spatial(country, i):
+        return demand.finishing(hourly[country][i], {country: population[country]}, statistics)
+
+    all_at_once = demand.combine(pd.concat([spatial(c, 0) for c in ['DE', 'GB']], axis=1),
+                                 pd.concat([spatial(c, 1) for c in ['DE', 'GB']], axis=1))
 
     space, water = [], []
     for country in ['GB', 'DE']:  # deliberately not sorted
-        single = {country: population[country]}
-        space.append(demand.aggregate(demand.finishing(hourly_space, single, statistics)))
-        water.append(demand.aggregate(demand.finishing(hourly_water, single, statistics)))
+        space.append(demand.aggregate(spatial(country, 0)))
+        water.append(demand.aggregate(spatial(country, 1)))
     country_wise = demand.combine_aggregated(pd.concat(space, axis=1), pd.concat(water, axis=1))
 
     pd.testing.assert_frame_equal(country_wise, all_at_once)

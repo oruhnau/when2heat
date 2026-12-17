@@ -1,6 +1,5 @@
 """Time series helpers: time zones, up-sampling, aggregation over column levels."""
 
-import numpy as np
 import pandas as pd
 
 # Time zone per country (as given by pytz.country_timezones[country][0] in the original code)
@@ -15,27 +14,24 @@ TIMEZONES = {
 }
 
 
-def localize(df, country):
-    """Interpret the naive time index as local time of the country, handling daylight saving time.
+def to_local_time(df, country, years=None):
+    """Convert a UTC time index (weather data) to the local time of the country.
 
-    - Local times that do not exist (clock change in spring) are dropped.
-    - Local times that exist twice (clock change in autumn) are duplicated: one row for summer
-      time and one for winter time, with identical values.
+    Every value stays at the instant it was measured; only the labels change. Daylight saving time
+    follows automatically: in spring, local 02:00 does not occur; in autumn, local 02:00 occurs twice,
+    with the two different measurements of 00:00 and 01:00 UTC.
+
+    years: if given, keep only hours of these local years. ERA5 files cover UTC years, so the hours
+    after local midnight on 1 January of the first year are missing (01:00 CET is the first local
+    hour), and the last UTC hours belong to the following local year.
     """
-    tz = TIMEZONES[country]
-    n = len(df.index)
-    as_summer_time = df.index.tz_localize(tz, ambiguous=np.ones(n, dtype=bool), nonexistent='NaT')
-    as_winter_time = df.index.tz_localize(tz, ambiguous=np.zeros(n, dtype=bool), nonexistent='NaT')
-
-    exists = ~as_summer_time.isna()
-    ambiguous = exists & (as_summer_time != as_winter_time)
-
-    main = df.loc[exists].copy()
-    main.index = as_summer_time[exists]
-    duplicates = df.loc[ambiguous].copy()
-    duplicates.index = as_winter_time[ambiguous]
-
-    return pd.concat([main, duplicates]).sort_index()
+    if str(df.index.tz) != 'UTC':
+        raise ValueError('Expected a time index in UTC (as from io.read.weather), got time zone {}'.format(
+            df.index.tz))
+    df = df.tz_convert(TIMEZONES[country])
+    if years is not None:
+        df = df.loc[df.index.year.isin(list(years))]
+    return df
 
 
 def upsample_df(df, resolution):
@@ -47,6 +43,9 @@ def upsample_df(df, resolution):
 
     # Determine the original frequency
     freq = df.index[-1] - df.index[-2]
+    if df.index.tz is not None and 22 * 3600 <= freq.total_seconds() <= 26 * 3600:
+        # Local days have 23 or 25 hours at daylight saving time changes: extend by a calendar day
+        freq = pd.DateOffset(days=1)
 
     # Temporally append the DataFrame by one low-resolution value
     df.loc[df.index[-1] + freq, :] = df.iloc[-1, :]

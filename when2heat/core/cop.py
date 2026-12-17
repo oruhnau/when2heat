@@ -2,7 +2,7 @@
 
 import pandas as pd
 
-from when2heat.core.misc import group_df_by_multiple_column_levels, localize
+from when2heat.core.misc import group_df_by_multiple_column_levels
 
 # Heating curves: sink temperature [°C] = intercept + slope * ambient air temperature [°C]
 DEFAULT_SINK_CURVES = {
@@ -78,21 +78,20 @@ def aggregate(cop, demand_space, demand_water):
     """National COP (heat / electricity) per source, sink and country, weighted with spatial demand.
 
     Works per country or for several countries at once (results are identical per country).
+
+    cop: spatial COP on the UTC index of the weather data. The COP is a physical property of the
+    weather at each instant, so it is not shifted to local time (bug log #8).
+    demand_space, demand_water: spatial demand from ``demand.finishing`` (UTC index covering the local
+    years of the countries). The COP is aligned to this index, which defines the output period; hours
+    without weather data (e.g. 2007-12-31 23:00 UTC = 00:00 CET) stay empty and are filled in ``finish``.
     """
+    if str(cop.index.tz) != 'UTC':
+        raise ValueError('Expected the spatial COP on a UTC index, got time zone {}'.format(cop.index.tz))
 
-    # Localize Timestamps (including daylight saving time correction) and convert to UTC
-    countries = cop.columns.get_level_values('country').unique()
-    sinks = cop.columns.get_level_values('sink').unique()
-    cop = pd.concat(
-        [pd.concat(
-            [pd.concat(
-                [localize(cop[country][sink], country).tz_convert('utc') for sink in sinks],
-                keys=sinks, axis=1
-            )], keys=[country], axis=1
-        ).swaplevel(0, 2, axis=1) for country in countries],
-        axis=1, names=['source', 'sink', 'country', 'latitude', 'longitude']
-    ).sort_index(axis=1)
-
+    # Column order (source, sink, country, latitude, longitude) and alignment to the demand period
+    cop = cop.swaplevel(0, 2, axis=1)
+    cop.columns.names = ['source', 'sink', 'country', 'latitude', 'longitude']
+    cop = cop.sort_index(axis=1).reindex(demand_space.index)
 
 
     # Prepare demand values
@@ -102,14 +101,14 @@ def aggregate(cop, demand_space, demand_water):
     demand_water = demand_water.loc[:, demand_water.columns.get_level_values('unit') == 'MW/TWh']
     demand_water = group_df_by_multiple_column_levels(demand_water, ['country', 'latitude', 'longitude'])
 
-    # Spatial aggregation
+    # Spatial aggregation (min_count=1: hours without COP stay empty instead of power 0, i.e. COP inf)
     sources = cop.columns.get_level_values('source').unique()
     sinks = cop.columns.get_level_values('sink').unique()
     power = pd.concat(
         [pd.concat(
-            [(demand_water / cop[source][sink]).T.groupby(level=0).sum().T
+            [(demand_water / cop[source][sink]).T.groupby(level=0).sum(min_count=1).T
              if sink == 'water' else
-             (demand_space / cop[source][sink]).T.groupby(level=0).sum().T
+             (demand_space / cop[source][sink]).T.groupby(level=0).sum(min_count=1).T
              for sink in sinks],
             keys=sinks, axis=1
         ) for source in sources],

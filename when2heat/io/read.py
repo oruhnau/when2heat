@@ -30,7 +30,7 @@ def wind(input_path):
 
 
 def weather(input_path, filename, variable_name):
-    """ERA5 variable as DataFrame: index time (naive UTC), columns (latitude, longitude)."""
+    """ERA5 variable as DataFrame: index time (UTC, time zone aware), columns (latitude, longitude)."""
 
     file = os.path.join(input_path, 'weather', filename)
 
@@ -46,7 +46,8 @@ def weather(input_path, filename, variable_name):
 
     return pd.DataFrame(
         data=values.reshape(len(time), len(latitude) * len(longitude)),
-        index=pd.DatetimeIndex(time, name='time'),
+        # ERA5 time stamps are UTC; making this explicit lets each step convert to local time where needed
+        index=pd.DatetimeIndex(time, name='time').tz_localize('UTC'),
         columns=pd.MultiIndex.from_product([latitude, longitude], names=('latitude', 'longitude'))
     )
 

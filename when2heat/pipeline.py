@@ -25,6 +25,7 @@ import pandas as pd
 
 from when2heat import plotting
 from when2heat.core import cop, demand, population, weather
+from when2heat.core.misc import to_local_time
 from when2heat.io import metadata, read, statistics, write
 from when2heat.io.cache import Cache
 
@@ -167,8 +168,12 @@ def compute_country(cfg, pre, country, annual=None):
     if annual is None:
         annual = statistics.load(cfg.statistics.source, cfg.statistics.path)
 
-    # Heat demand: reference temperature, heating threshold adjustment
-    reference_temperature = demand.reference_temperature(pre.temperature['air'],
+    # Heat demand: the BGW/BDEW profiles refer to local days and clock times, so the demand is computed
+    # on local time (ERA5 is UTC); hours outside the local years are dropped (bug log #8)
+    local_air = to_local_time(pre.temperature['air'], country, years=cfg.years)
+
+    # Reference temperature, heating threshold adjustment
+    reference_temperature = demand.reference_temperature(local_air,
                                                          days=params.reference_temperature_days,
                                                          decay=params.reference_temperature_decay)
     heating_thresholds = read.heating_thresholds(input_path)
@@ -195,7 +200,7 @@ def compute_country(cfg, pre, country, annual=None):
     spatial_water = demand.finishing(hourly_water, pre.mapped_population, annual['water'], **finishing_kwargs)
     del hourly_space, hourly_water
 
-    # COP
+    # COP: computed on the UTC index of the weather data (no shift to local time)
     source_temperature = cop.source_temperature(pre.temperature,
                                                 source_temperature_difference=params.source_temperature_difference,
                                                 groundwater_temperature=params.groundwater_temperature)
