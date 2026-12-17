@@ -1,0 +1,17 @@
+CLAUDE.md
+docs/refactoring_plan.md
+
+# Downloaded input data and generated results (large, reproducible)
+input/weather/
+input/population/
+interim/
+output/
+baseline/
+daily_heat
+daily_water
+
+__pycache__/
+regression/
+.ipynb_checkpoints/
+*.egg-info/
+regression_multi/

@@ -1,9 +1,13 @@
 
-import json
-import yaml
-import os
 import hashlib
+import json
+import logging
+import os
 import shutil
+
+import yaml
+
+log = logging.getLogger(__name__)
 
 
 # First YAML are defined, which are then parsed and stitched together in the function below
@@ -74,7 +78,10 @@ longDescription:
     
     Heat demand time series for space and water heating are computed by combining gas standard 
     load profiles with spatial temperature and wind speed reanalysis data as well as population geodata.  
-    The profiles are year-wise scaled to 1 TWh each. For the years 2008 to 2015, the data is additionally 
+    The profiles are scaled such that the average annual demand of the reference period {normalisation}
+    equals 1 TWh; other years differ according to their weather. (The default reference year 2011 is a
+    typical weather year in terms of temperature, heating degree days and hours below -5 °C.)
+    For the years 2008 to 2015, the data is additionally
     scaled with annual statistics on the final energy consumption for heating.
     
     COP time series for different heat sources – air, ground, and groundwater – and different heat sinks 
@@ -226,23 +233,36 @@ country_map = {
 }
 
 
-def make_json(shaped_dfs, version, changes, year_start, year_end, output_path):
+def make_json(shaped_dfs, version, changes, year_start, year_end, output_path, normalisation_years=(2011,)):
+    """normalisation_years: reference period of the normalised profiles (``model.normalisation_years``).
+
+    TODO: the longDescription states that 2011 is a typical weather year (temperature, heating degree
+    days, hours below -5 °C); this has no source yet (see README), check before publication.
+    """
 
     # Header
+    normalisation = (str(normalisation_years[0]) if len(normalisation_years) == 1
+                     else '{} to {}'.format(normalisation_years[0], normalisation_years[-1]))
     metadata = yaml.load(
-        metadata_head.format(version=version, changes=changes, start=year_start, end=year_end, year=version[:4]),
+        metadata_head.format(version=version, changes=changes, start=year_start, end=year_end, year=version[:4],
+                             normalisation=normalisation),
         Loader=yaml.SafeLoader
     )
 
     # List of resources (files included in the datapackage)
-    metadata['resources'] = [
-        get_resource(excel_resource, os.path.join(output_path, 'when2heat.xlsx')),
-        get_resource(csv_resource, os.path.join(output_path, 'when2heat.csv'))
-    ]
+    # The Excel file is converted manually from when2heat.xlsx.csv (see write.to_csv) and may not exist yet
+    csv = get_resource(csv_resource, os.path.join(output_path, 'when2heat.csv'))
+    excel_path = os.path.join(output_path, 'when2heat.xlsx')
+    if os.path.isfile(excel_path):
+        metadata['resources'] = [get_resource(excel_resource, excel_path), csv]
+    else:
+        log.warning('%s not found: Excel resource omitted from datapackage.json. Convert '
+                    'when2heat.xlsx.csv manually and rerun make_json to include it.', excel_path)
+        metadata['resources'] = [csv]
 
     # List of fields
     for column in shaped_dfs['multiindex'].columns:
-        metadata['resources'][1]['schema']['fields'].append(get_field(column))
+        csv['schema']['fields'].append(get_field(column))
 
     # Write the metadata to disk
     with open(os.path.join(output_path, 'datapackage.json'), 'w') as f:
@@ -282,19 +302,20 @@ def get_field(column):
     )
 
 
-def checksums(output_path, home_path):
+def checksums(output_path, copy_to=None):
 
-    os.chdir(output_path)
     files = os.listdir(output_path)
+    checksum_file = os.path.join(output_path, 'checksums.txt')
 
     # Create checksums.txt in the output directory
-    with open('checksums.txt', 'w') as f:
+    with open(checksum_file, 'w') as f:
         for file_name in files:
             if file_name.split('.')[-1] in ['csv', 'sqlite', 'xlsx']:
-                with open(file_name, 'rb') as fx:
+                with open(os.path.join(output_path, file_name), 'rb') as fx:
                     file_hash = hashlib.md5(fx.read()).hexdigest()
                 f.write('{},{}\n'.format(file_name, file_hash))
 
-    # Copy the file to root directory from where it will be pushed to GitHub,
+    # Optionally copy the file to the repository root from where it was pushed to GitHub,
     # leaving a copy in the version directory for reference
-    shutil.copyfile('checksums.txt', os.path.join(home_path, 'checksums.txt'))
+    if copy_to is not None:
+        shutil.copyfile(checksum_file, os.path.join(copy_to, 'checksums.txt'))

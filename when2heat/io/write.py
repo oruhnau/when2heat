@@ -1,11 +1,11 @@
 
 import os
 import sqlite3
+
 import pandas as pd
 
 
 def shaping(demand, cop):
-    print("index:")
 
     # Merge demand and cop
     df = pd.concat([demand, cop], axis=1)
@@ -14,7 +14,7 @@ def shaping(demand, cop):
 
     # Timestamp
     index = pd.DatetimeIndex(df.index)
-    df.index = pd.MultiIndex.from_tuples(zip(
+    df.index = pd.MultiIndex.from_tuples(zip(  # noqa: B905 (equal lengths by construction)
         index.strftime('%Y-%m-%dT%H:%M:%SZ'),
         index.tz_convert('Europe/Brussels').strftime('%Y-%m-%dT%H:%M:%S%z')
     ))
@@ -30,11 +30,11 @@ def shaping(demand, cop):
     stacked = df.copy()
     stacked.index = stacked.index.droplevel(['cet_cest_timestamp'])
     stacked.columns = stacked.columns.droplevel(['unit'])
-    stacked = stacked.transpose().stack(dropna=True).to_frame(name='data')
+    stacked = stacked.transpose().stack(future_stack=True).dropna().to_frame(name='data')
 
     # Excel
     df_excel = df.copy()
-    df_excel.index = pd.MultiIndex.from_tuples(zip(
+    df_excel.index = pd.MultiIndex.from_tuples(zip(  # noqa: B905 (equal lengths by construction)
         index.strftime('%Y-%m-%dT%H:%M:%SZ'),
         index.tz_convert('Europe/Brussels').strftime('%Y-%m-%dT%H:%M:%S')
     ))
@@ -47,13 +47,15 @@ def shaping(demand, cop):
     }
 
 
-def to_sql(shaped_dfs, output_path, home_path):
+def to_sql(shaped_dfs, output_path):
 
-    os.chdir(output_path)
     table = 'when2heat'
-    shaped_dfs['singleindex'].to_sql(table, sqlite3.connect('when2heat.sqlite'),
-                                     if_exists='replace', index_label='utc_timestamp')
-    os.chdir(home_path)
+    connection = sqlite3.connect(os.path.join(output_path, 'when2heat.sqlite'))
+    try:
+        shaped_dfs['singleindex'].to_sql(table, connection,
+                                         if_exists='replace', index_label='utc_timestamp')
+    finally:
+        connection.close()
 
 
 def to_csv(shaped_dfs, output_path):
