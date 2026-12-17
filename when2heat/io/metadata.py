@@ -78,7 +78,10 @@ longDescription:
     
     Heat demand time series for space and water heating are computed by combining gas standard 
     load profiles with spatial temperature and wind speed reanalysis data as well as population geodata.  
-    The profiles are year-wise scaled to 1 TWh each. For the years 2008 to 2015, the data is additionally 
+    The profiles are scaled such that the average annual demand of the reference period {normalisation}
+    equals 1 TWh; other years differ according to their weather. (The default reference year 2011 is a
+    typical weather year in terms of temperature, heating degree days and hours below -5 °C.)
+    For the years 2008 to 2015, the data is additionally
     scaled with annual statistics on the final energy consumption for heating.
     
     COP time series for different heat sources – air, ground, and groundwater – and different heat sinks 
@@ -230,11 +233,19 @@ country_map = {
 }
 
 
-def make_json(shaped_dfs, version, changes, year_start, year_end, output_path):
+def make_json(shaped_dfs, version, changes, year_start, year_end, output_path, normalisation_years=(2011,)):
+    """normalisation_years: reference period of the normalised profiles (``model.normalisation_years``).
+
+    TODO: the longDescription states that 2011 is a typical weather year (temperature, heating degree
+    days, hours below -5 °C); this has no source yet (see README), check before publication.
+    """
 
     # Header
+    normalisation = (str(normalisation_years[0]) if len(normalisation_years) == 1
+                     else '{} to {}'.format(normalisation_years[0], normalisation_years[-1]))
     metadata = yaml.load(
-        metadata_head.format(version=version, changes=changes, start=year_start, end=year_end, year=version[:4]),
+        metadata_head.format(version=version, changes=changes, start=year_start, end=year_end, year=version[:4],
+                             normalisation=normalisation),
         Loader=yaml.SafeLoader
     )
 

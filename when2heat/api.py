@@ -49,12 +49,16 @@ def run(cfg='config.yaml', countries=None, years=None, resume=False):
 
 def download(cfg='config.yaml', countries=None, years=None, wind=True, temperature=True, population=True,
              data_format='netcdf', grid=None, dry_run=False):
-    """Download ERA5 weather and GEOSTAT population data (needs cdsapi>=0.7 and ~/.cdsapirc)."""
+    """Download ERA5 weather and GEOSTAT population data (needs cdsapi>=0.7 and ~/.cdsapirc).
+
+    Temperatures are downloaded for the run years and the normalisation reference years
+    (``model.normalisation_years``, default 2011).
+    """
     cfg = _config(cfg, countries, years)
     if population:
         download_module.population(cfg.paths.input, dry_run=dry_run)
     if wind or temperature:
-        download_module.weather(cfg.paths.input, cfg.years, wind=wind, temperature=temperature,
+        download_module.weather(cfg.paths.input, cfg.weather_years, wind=wind, temperature=temperature,
                                 data_format=data_format, grid=grid, area=cfg.download.area,
                                 wind_years=cfg.wind_years, dry_run=dry_run)
     return cfg

@@ -18,6 +18,7 @@ REQUIRED_INPUT = [
     INPUT / 'weather' / 'ERA_wind.nc',
     INPUT / 'weather' / 'ERA_temperature_2m_temperature_2008.nc',
     INPUT / 'weather' / 'ERA_temperature_soil_temperature_level_1_2008.nc',
+    INPUT / 'weather' / 'ERA_temperature_2m_temperature_2011.nc',  # normalisation reference year
     INPUT / 'population' / 'Version 2_0_1' / 'GEOSTAT_grid_POP_1K_2011_V2_0_1.csv',
     INPUT / 'JRC_IDEES' / 'Residential_space.csv',
 ]

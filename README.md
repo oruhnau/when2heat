@@ -84,11 +84,37 @@ Changing them changes the results.
 | `wind_threshold` | 4.4 | Wind speed (m/s) above which a location counts as windy (BGW/BDEW profiles) |
 | `residential_split` | SFH 0.7, MFH 0.3 | Split of residential statistics between single- and multi-family houses |
 | `countries_without_statistics` | CH, NO | Countries without annual statistics: only normalised profiles (MW/TWh) are computed |
+| `normalisation_years` | start 2011, end 2011 | Reference period of the normalised profiles (MW/TWh): the average annual demand of these years is 1 TWh (see below) |
 | `source_temperature_difference` | 5 | Difference (K) subtracted from ground and groundwater temperature |
 | `groundwater_temperature` | 10 | Groundwater temperature (°C) |
 | `sink_curves` | see file | Heat sink temperature as `intercept + slope * air temperature` for radiator, floor and water heating |
 | `cop_min_temperature_difference` | 15 | Lower bound (K) of the temperature difference in the COP curves |
 | `cop_correction` | 0.85 | Correction factor applied to the aggregated COP |
+
+**Normalisation reference period.** The normalised heat demand profiles (unit MW/TWh) are scaled with one
+factor per country and building type so that the average annual demand of a fixed reference period is 1 TWh.
+The default reference period is the year 2011. All other years keep their weather-driven level relative to
+this reference: a year colder than 2011 has more than 1 TWh, a warmer year less. The profiles of a given year
+are therefore identical, whichever years a run covers. (Before, each run was normalised to the average of its
+own years, so the same year got a different level in runs over different periods.)
+
+2011 was chosen because it is a commonly used reference year and a typical weather year in terms of mean
+temperature, heating degree days and hours below the bivalence point of heat pumps (−5 °C). A typical
+reference year makes the MW/TWh profiles easy to interpret: 1 TWh corresponds to the demand in a typical year.
+
+<!-- TODO: The statements on 2011 (commonly used reference year; typical weather year in mean temperature,
+heating degree days and hours below -5 °C) are not yet backed by a source or an own analysis. Add a
+reference or the figures (data set, region, definition of heating degree days) before publication. -->
+> **TODO:** The statements on 2011 above are not yet backed by a source or an own analysis; add a reference or
+> the underlying figures (data set, region, definition of heating degree days).
+
+The reference period can be changed with `model.normalisation_years`, e.g. `{start: 2010, end: 2024}` to use
+the multi-year average directly. Its hourly temperature data must be available (`download` fetches it
+together with the run years). The demand of the reference period is computed separately from the run years,
+from the weather of the reference years alone; as at the start of every run, the reference temperature of
+the first days of January uses only the days available from 1 January. The absolute profiles (unit MW) are
+scaled year by year to the annual statistics and do not depend on the reference period. The COP is weighted
+with the normalised profiles, so it can change slightly with the reference period.
 
 **Command-line overrides.** `--countries` and `--years` overwrite the values from the file for one run
 (`--years` takes one year or a start and an end year), e.g.

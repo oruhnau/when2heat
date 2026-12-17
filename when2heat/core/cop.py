@@ -80,7 +80,7 @@ def aggregate(cop, demand_space, demand_water):
     Works per country or for several countries at once (results are identical per country).
 
     cop: spatial COP on the UTC index of the weather data. The COP is a physical property of the
-    weather at each instant, so it is not shifted to local time (bug log #8).
+    weather at each instant, so it is not shifted to local time.
     demand_space, demand_water: spatial demand from ``demand.finishing`` (UTC index covering the local
     years of the countries). The COP is aligned to this index, which defines the output period; hours
     without weather data (e.g. 2007-12-31 23:00 UTC = 00:00 CET) stay empty and are filled in ``finish``.

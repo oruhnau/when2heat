@@ -174,12 +174,21 @@ def hourly(daily_df, classes, parameters):
 
 
 def finishing(df, mapped_population, building_database, residential_split=None,
-              countries_without_statistics=('CH', 'NO')):
+              countries_without_statistics=('CH', 'NO'), reference=None):
     """Population weighting, normalisation and scaling; returns the spatial demand on a UTC index.
 
     df: hourly demand with its index in the local time of the countries in ``mapped_population``
     (as computed from temperatures converted with ``misc.to_local_time``). Annual sums refer to local years.
+
+    reference: hourly demand of the normalisation reference period (same columns and local time as
+    ``df``, computed in the same way from the weather of the reference years, ``model.normalisation_years``).
+    The normalised profiles (MW/TWh) are scaled so that the reference period has an average annual
+    demand of 1 TWh per country and building type; a year colder than the reference thus has more than
+    1 TWh. Without ``reference``, ``df`` itself is the reference (average of its years is 1 TWh).
+    The absolute profiles (MW) are scaled year by year to the statistics and do not depend on it.
     """
+    if reference is None:
+        reference = df
 
     # Residential demand is split into single- and multi-family houses (default ratio 70:30)
     # Transforming to heat demand assuming an average conversion efficiency of 0.9
@@ -196,10 +205,13 @@ def finishing(df, mapped_population, building_database, residential_split=None,
     for country, population in mapped_population.items():
 
         # The demand profiles refer to local time (see bug log #8)
-        if str(df.index.tz) != TIMEZONES[country]:
-            raise ValueError('Hourly demand of {} must be in local time {}, got time zone {}'.format(
-                country, TIMEZONES[country], df.index.tz))
+        for name, frame in [('Hourly demand', df), ('Reference demand', reference)]:
+            if str(frame.index.tz) != TIMEZONES[country]:
+                raise ValueError('{} of {} must be in local time {}, got time zone {}'.format(
+                    name, country, TIMEZONES[country], frame.index.tz))
         df_country = df[country]
+        reference_country = reference[country]
+        reference_years = len(reference_country.index.year.unique())
 
         normalized = []
         absolute = []
@@ -208,9 +220,10 @@ def finishing(df, mapped_population, building_database, residential_split=None,
             # Weighting
             df_cb = df_country[building_type] * population
 
-            # Scaling to 1 TWh/a
+            # Scaling to 1 TWh/a on average over the reference period
             years = df_cb.index.year.unique()
-            factor = 1000000 / df_cb.sum().sum() * len(years)
+            reference_cb = reference_country[building_type] * population
+            factor = 1000000 / reference_cb.sum().sum() * reference_years
             normalized.append(df_cb.multiply(factor))
 
             # Scaling to building database

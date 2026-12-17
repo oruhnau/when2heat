@@ -45,6 +45,11 @@ class ModelParameters:
     residential_split: dict = field(default_factory=lambda: {'SFH': .7, 'MFH': .3})
     # Countries without annual statistics: only normalised profiles (MW/TWh) are produced
     countries_without_statistics: list = field(default_factory=lambda: ['CH', 'NO'])
+    # Reference period of the normalised profiles (MW/TWh): its average annual demand is 1 TWh, independent
+    # of the years of the run. Default 2011: a typical weather year (mean temperature, heating degree days,
+    # hours below the bivalence point of -5 °C); see README, "Normalisation reference period".
+    # TODO: this justification has no source yet (see README).
+    normalisation_years: dict = field(default_factory=lambda: {'start': 2011, 'end': 2011})
 
     # --- COP
     # Ground and groundwater source temperatures are reduced by this temperature difference [K]
@@ -110,6 +115,16 @@ class Config:
         return list(range(self.year_start, self.year_end + 1))
 
     @property
+    def normalisation_years(self):
+        years = self.model.normalisation_years
+        return list(range(years['start'], years['end'] + 1))
+
+    @property
+    def weather_years(self):
+        """Years with hourly temperature data needed: run years and normalisation reference years."""
+        return sorted(set(self.years) | set(self.normalisation_years))
+
+    @property
     def wind_years(self):
         return list(range(self.download.wind_years['start'], self.download.wind_years['end'] + 1))
 
@@ -158,6 +173,11 @@ class Config:
                 raise ValueError('sink_curves.{} needs intercept and slope, got {}'.format(sink, curve))
         if model.reference_temperature_days < 1:
             raise ValueError('reference_temperature_days must be >= 1')
+        norm = model.normalisation_years
+        if (not isinstance(norm, dict) or set(norm) != {'start', 'end'}
+                or not all(isinstance(v, int) for v in norm.values()) or norm['start'] > norm['end']):
+            raise ValueError('normalisation_years needs integer keys start <= end, e.g. {{start: 2011, end: 2011}}, '
+                             'got {}'.format(norm))
         if self.statistics.source not in STATISTICS_SOURCES:
             raise ValueError('Unknown statistics source {!r}; available: {}'.format(
                 self.statistics.source, sorted(STATISTICS_SOURCES)))

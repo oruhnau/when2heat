@@ -22,6 +22,20 @@ def test_defaults_reproduce_published_method():
     assert cfg.years == [2008, 2009]
 
 
+def test_normalisation_reference_defaults_to_2011_and_is_configurable():
+    assert make().normalisation_years == [2011]
+    cfg = make(model={'normalisation_years': {'start': 2010, 'end': 2024}})
+    assert cfg.normalisation_years == list(range(2010, 2025))
+    # Weather is needed for the run years and the reference years
+    assert make().weather_years == [2008, 2009, 2011]
+
+
+def test_cache_settings_change_with_normalisation_years():
+    a = make().cache_settings('country', country='DE')
+    b = make(model={'normalisation_years': {'start': 2010, 'end': 2010}}).cache_settings('country', country='DE')
+    assert a != b
+
+
 def test_all_countries():
     assert make(countries='all').countries == config.ALL_COUNTRIES
 
@@ -63,6 +77,8 @@ def test_unquoted_no_in_yaml_gives_clear_error(tmp_path):
     ({'model': {'residential_split': {'SFH': .6, 'MFH': .6}}}, 'residential_split'),
     ({'model': {'sink_curves': {'radiator': {'intercept': 40, 'slope': -1}}}}, 'sink_curves'),
     ({'model': {'reference_temperature_days': 0}}, 'reference_temperature_days'),
+    ({'model': {'normalisation_years': {'start': 2012, 'end': 2011}}}, 'normalisation_years'),
+    ({'model': {'normalisation_years': {'start': 2011}}}, 'normalisation_years'),
     ({'model': {'unknown_parameter': 1}}, "section 'model'"),
     ({'output': {'save_safepoints': True}}, "section 'output'"),
     ({'statistics': {'source': 'nonexistent'}}, 'statistics source'),

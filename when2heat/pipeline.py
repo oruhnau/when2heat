@@ -37,6 +37,9 @@ class Preprocessed:
     mapped_population: dict
     wind: pd.Series
     temperature: pd.DataFrame
+    # Air temperature of the normalisation reference years (model.normalisation_years); None if these
+    # are the years of the run, then the run itself is the reference
+    reference_air: pd.DataFrame = None
 
 
 def deterministic(func=None):
@@ -63,6 +66,10 @@ def _cache(cfg):
 
 def _years_tag(cfg):
     return '{}-{}'.format(cfg.year_start, cfg.year_end)
+
+
+def _years_label(years):
+    return str(years[0]) if len(years) == 1 else '{}-{}'.format(years[0], years[-1])
 
 
 # ------------------------------------------------------------------------- preprocessing
@@ -114,7 +121,14 @@ def run_preprocessing(cfg):
                                              mapped_population)
         for name, parameter in [('air', 't2m'), ('soil', 'stl1')]
     })
-    return Preprocessed(mapped_population, wind, temperature)
+
+    reference_air = None
+    if cfg.normalisation_years != cfg.years:
+        log.info('Preprocessing: air temperature of the normalisation reference years %s',
+                 _years_label(cfg.normalisation_years))
+        reference_air = weather.temperature_by_country(read.temperature(input_path, cfg.normalisation_years, 't2m'),
+                                                       mapped_population)
+    return Preprocessed(mapped_population, wind, temperature, reference_air)
 
 
 # -------------------------------------------------------------- demand and COP per country
@@ -140,6 +154,8 @@ def _country_inputs(pre, country):
         mapped_population={country: pre.mapped_population[country]},
         wind=pre.wind.xs(country, level='country', drop_level=False),
         temperature=pre.temperature.xs(country, level='country', axis=1, drop_level=False),
+        reference_air=(None if pre.reference_air is None else
+                       pre.reference_air.xs(country, level='country', axis=1, drop_level=False)),
     )
 
 
@@ -156,6 +172,40 @@ def check_statistics(cfg, annual):
                         sector, application, missing, cfg.statistics.path))
 
 
+def hourly_demand(cfg, air, wind, country, years):
+    """Hourly space and water heating demand per grid point (local time, before population weighting).
+
+    air: air temperature [K] of the country on the UTC index of the weather data.
+    """
+    input_path = str(cfg.paths.input)
+    params = cfg.model
+
+    # Heat demand: the BGW/BDEW profiles refer to local days and clock times, so the demand is computed
+    # on local time (ERA5 is UTC); hours outside the local years are dropped (bug log #8)
+    local_air = to_local_time(air, country, years=years)
+
+    # Reference temperature, heating threshold adjustment
+    reference_temperature = demand.reference_temperature(local_air,
+                                                         days=params.reference_temperature_days,
+                                                         decay=params.reference_temperature_decay)
+    heating_thresholds = read.heating_thresholds(input_path)
+    adjusted_temperature = demand.adjust_temperature(reference_temperature, heating_thresholds)
+
+    # Daily demand
+    daily_parameters = read.daily_parameters(input_path)
+    daily_heat = demand.daily_heat(adjusted_temperature, wind, daily_parameters,
+                                   wind_threshold=params.wind_threshold)
+    daily_water = demand.daily_water(adjusted_temperature, wind, daily_parameters,
+                                     wind_threshold=params.wind_threshold)
+
+    # Hourly demand; hourly factors use the unadjusted reference temperature, as in the original notebook
+    hourly_parameters = read.hourly_parameters(input_path)
+    hourly_heat = demand.hourly_heat(daily_heat, reference_temperature, hourly_parameters)
+    hourly_water = demand.hourly_water(daily_water, reference_temperature, hourly_parameters)
+    hourly_space = (hourly_heat - hourly_water).clip(lower=0)
+    return hourly_space, hourly_water
+
+
 @deterministic
 def compute_country(cfg, pre, country, annual=None):
     """Spatial heat demand and COP of one country.
@@ -168,37 +218,26 @@ def compute_country(cfg, pre, country, annual=None):
     if annual is None:
         annual = statistics.load(cfg.statistics.source, cfg.statistics.path)
 
-    # Heat demand: the BGW/BDEW profiles refer to local days and clock times, so the demand is computed
-    # on local time (ERA5 is UTC); hours outside the local years are dropped (bug log #8)
-    local_air = to_local_time(pre.temperature['air'], country, years=cfg.years)
+    hourly_space, hourly_water = hourly_demand(cfg, pre.temperature['air'], pre.wind, country, cfg.years)
 
-    # Reference temperature, heating threshold adjustment
-    reference_temperature = demand.reference_temperature(local_air,
-                                                         days=params.reference_temperature_days,
-                                                         decay=params.reference_temperature_decay)
-    heating_thresholds = read.heating_thresholds(input_path)
-    adjusted_temperature = demand.adjust_temperature(reference_temperature, heating_thresholds)
+    # Demand of the normalisation reference period, computed on its own (independent of the run years)
+    if pre.reference_air is None:
+        if cfg.normalisation_years != cfg.years:
+            raise ValueError('Preprocessed data lacks the air temperature of the normalisation years {}; '
+                             'rerun run_preprocessing with this config'.format(cfg.normalisation_years))
+        reference_space, reference_water = hourly_space, hourly_water
+    else:
+        reference_space, reference_water = hourly_demand(cfg, pre.reference_air, pre.wind, country,
+                                                         cfg.normalisation_years)
 
-    # Daily demand
-    daily_parameters = read.daily_parameters(input_path)
-    daily_heat = demand.daily_heat(adjusted_temperature, pre.wind, daily_parameters,
-                                   wind_threshold=params.wind_threshold)
-    daily_water = demand.daily_water(adjusted_temperature, pre.wind, daily_parameters,
-                                     wind_threshold=params.wind_threshold)
-
-    # Hourly demand; hourly factors use the unadjusted reference temperature, as in the original notebook
-    hourly_parameters = read.hourly_parameters(input_path)
-    hourly_heat = demand.hourly_heat(daily_heat, reference_temperature, hourly_parameters)
-    hourly_water = demand.hourly_water(daily_water, reference_temperature, hourly_parameters)
-    hourly_space = (hourly_heat - hourly_water).clip(lower=0)
-    del daily_heat, daily_water, hourly_heat
-
-    # Weighting with population, normalisation and scaling to annual statistics
+    # Weighting with population, normalisation to the reference period and scaling to annual statistics
     finishing_kwargs = dict(residential_split=params.residential_split,
                             countries_without_statistics=params.countries_without_statistics)
-    spatial_space = demand.finishing(hourly_space, pre.mapped_population, annual['space'], **finishing_kwargs)
-    spatial_water = demand.finishing(hourly_water, pre.mapped_population, annual['water'], **finishing_kwargs)
-    del hourly_space, hourly_water
+    spatial_space = demand.finishing(hourly_space, pre.mapped_population, annual['space'],
+                                     reference=reference_space, **finishing_kwargs)
+    spatial_water = demand.finishing(hourly_water, pre.mapped_population, annual['water'],
+                                     reference=reference_water, **finishing_kwargs)
+    del hourly_space, hourly_water, reference_space, reference_water
 
     # COP: computed on the UTC index of the weather data (no shift to local time)
     source_temperature = cop.source_temperature(pre.temperature,
@@ -266,7 +305,8 @@ def run_writing(cfg, final_heat, final_cop):
     write.to_csv(shaped_dfs, output_path)
 
     log.info('Writing: metadata')
-    metadata.make_json(shaped_dfs, cfg.version, cfg.changes, cfg.year_start, cfg.year_end, output_path)
+    metadata.make_json(shaped_dfs, cfg.version, cfg.changes, cfg.year_start, cfg.year_end, output_path,
+                       normalisation_years=cfg.normalisation_years)
 
     if cfg.output.copy_input_data:
         target = os.path.join(output_path, 'original_data')

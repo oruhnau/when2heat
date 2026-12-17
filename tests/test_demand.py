@@ -212,6 +212,58 @@ def test_finishing_normalises_to_1_twh_and_scales_to_statistics():
     assert spatial.index[-1] == pd.Timestamp('2008-12-31 22:00', tz='UTC')
 
 
+def test_finishing_normalises_to_reference_period():
+    """MW/TWh: the profile is scaled so that the reference period has 1 TWh per year on average;
+    the profiled years themselves need not sum to 1 TWh. MW (statistics) is unaffected."""
+    hourly = _hourly_demand(DE_POINTS, seed=1)
+    reference = _hourly_demand(DE_POINTS, seed=2)
+    reference.index = pd.date_range('2011-01-01', periods=len(reference), freq='h', tz='Europe/Berlin')
+    reference = reference.loc[reference.index.year == 2011] * 2  # twice the demand level
+    population = _population(DE_POINTS, {'DE': [1000., 3000.]})
+    statistics = _statistics({'DE': (100., 40.)})
+
+    plain = demand.aggregate(demand.finishing(hourly, population, statistics))
+    national = demand.aggregate(demand.finishing(hourly, population, statistics, reference=reference))
+
+    reference_national = demand.aggregate(demand.finishing(reference, population, _statistics({}),
+                                                           countries_without_statistics=['DE'],
+                                                           reference=reference))
+    for building in ['SFH', 'MFH', 'COM']:
+        # Same shape, other level: the reference year is normalised to 1 TWh
+        assert reference_national[('DE', 'MW/TWh', building)].sum() == pytest.approx(1e6, rel=1e-5)
+        ratio = national[('DE', 'MW/TWh', building)] / plain[('DE', 'MW/TWh', building)]
+        expected = (hourly.xs(building, level='building', axis=1) * population['DE'].to_numpy()).sum().sum() / \
+            (reference.xs(building, level='building', axis=1) * population['DE'].to_numpy()).sum().sum()
+        assert np.allclose(ratio.dropna(), expected, rtol=1e-5)
+        assert national[('DE', 'MW', building)].sum() == pytest.approx(plain[('DE', 'MW', building)].sum(),
+                                                                       rel=1e-6)
+
+
+def test_finishing_reference_over_several_years_is_averaged():
+    hourly = _hourly_demand(DE_POINTS, seed=1)
+    reference = pd.concat([hourly, hourly * 3])
+    reference.index = pd.date_range('2010-01-01', periods=len(reference), freq='h', tz='Europe/Berlin')
+    reference = reference.loc[reference.index.year.isin([2010, 2011])]
+    population = _population(DE_POINTS, {'DE': [1000., 3000.]})
+
+    national = demand.aggregate(demand.finishing(reference, population, _statistics({}),
+                                                 countries_without_statistics=['DE'], reference=reference))
+
+    annual = national.groupby(national.index.tz_convert('Europe/Berlin').year).sum()  # local years
+    assert len(annual) == 2
+    for building in ['SFH', 'MFH', 'COM']:
+        assert annual[('DE', 'MW/TWh', building)].mean() == pytest.approx(1e6, rel=1e-4)
+
+
+def test_finishing_reference_must_be_in_local_time():
+    hourly = _hourly_demand(DE_POINTS)
+    reference = hourly.tz_convert('UTC')
+    population = _population(DE_POINTS, {'DE': [1000., 3000.]})
+
+    with pytest.raises(ValueError, match='Europe/Berlin'):
+        demand.finishing(hourly, population, _statistics({'DE': (100., 40.)}), reference=reference)
+
+
 @pytest.mark.parametrize('tz', [None, 'UTC', 'Europe/London'])
 def test_finishing_requires_index_in_local_time_of_the_country(tz):
     hourly = _hourly_demand(DE_POINTS)
